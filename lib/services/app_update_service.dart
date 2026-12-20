@@ -78,8 +78,8 @@ class AppUpdateService {
   AppUpdateService._();
   static final AppUpdateService instance = AppUpdateService._();
 
-  static String currentAppVersion = '1.3.632';
-  static int currentBuildNumber = 632;
+  static String currentAppVersion = '1.3.633';
+  static int currentBuildNumber = 633;
 
   /// Inicializa dinamicamente as informações reais do pacote instalado no Android
   static Future<void> initPackageInfo() async {
@@ -95,9 +95,9 @@ class AppUpdateService {
   static const String r2VersionUrl =
       'https://pub-4bdefe4ec784476eae543ebde4bd2f20.r2.dev/version.json';
   static const String primaryVersionUrl =
-      'https://raw.githubusercontent.com/wmartins090-web/CARRIN/main/version.json';
+      'https://raw.githubusercontent.com/Holopocran/CARRIN/main/version.json';
   static const String fallbackVersionUrl =
-      'https://cdn.jsdelivr.net/gh/wmartins090-web/CARRIN@main/version.json';
+      'https://cdn.jsdelivr.net/gh/Holopocran/CARRIN@main/version.json';
 
   static const String _prefCustomVersionUrlKey = 'custom_app_version_url';
   static const String _prefDismissedBuildKey = 'dismissed_update_build';
@@ -120,6 +120,7 @@ class AppUpdateService {
 
     int notFoundCount = 0;
     int connectionErrorCount = 0;
+    AppUpdateInfo? bestInfo;
 
     for (final url in urlsToTry) {
       try {
@@ -132,7 +133,19 @@ class AppUpdateService {
             final info = AppUpdateInfo.fromJson(decoded);
             if (info.isActive) {
               lastFetchError = null;
-              return info;
+              if (customUrl != null && url == customUrl.trim()) {
+                return info;
+              }
+              if (bestInfo == null ||
+                  info.buildNumber > bestInfo.buildNumber ||
+                  (info.buildNumber == bestInfo.buildNumber &&
+                      _isSemanticVersionGreater(info.version, bestInfo.version))) {
+                bestInfo = info;
+              }
+              // Se R2 e GitHub primário já foram consultados, não precisa consultar fallback jsDelivr
+              if (url == primaryVersionUrl && bestInfo != null) {
+                return bestInfo;
+              }
             }
           }
         } else if (response.statusCode == 404) {
@@ -143,6 +156,11 @@ class AppUpdateService {
         connectionErrorCount++;
         debugPrint('Erro ao consultar versão em $url: $e');
       }
+    }
+
+    if (bestInfo != null) {
+      lastFetchError = null;
+      return bestInfo;
     }
 
     if (notFoundCount > 0) {
@@ -465,7 +483,7 @@ class AppUpdateService {
     final String fileName = apkUrl.split('/').last.split('?').first;
     if (apkUrl.contains('pub-4bdefe4ec784476eae543ebde4bd2f20.r2.dev')) {
       final ghTag = version != null ? 'v$version' : 'v$currentAppVersion';
-      candidateUrls.add('https://github.com/wmartins090-web/CARRIN/releases/download/$ghTag/$fileName');
+      candidateUrls.add('https://github.com/Holopocran/CARRIN/releases/download/$ghTag/$fileName');
     } else if (apkUrl.contains('github.com')) {
       candidateUrls.add('https://pub-4bdefe4ec784476eae543ebde4bd2f20.r2.dev/$fileName');
     }

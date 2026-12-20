@@ -1,4 +1,4 @@
-param (
+﻿param (
     [string]$tag = "v1.3.610",
     [string]$apkPath = "C:\dev\CARRIN\build\app\outputs\flutter-apk\carrin_v1.3.610.apk",
     [string]$releaseTitle = "CARRIN v1.3.610",
@@ -61,7 +61,7 @@ $headers = @{
     "User-Agent" = "CARRIN-Releaser"
 }
 
-$repo = "wmartins090-web/CARRIN"
+$repo = "Holopocran/CARRIN"
 
 if (-not (Test-Path $apkPath)) {
     Write-Error "APK nao encontrado em $apkPath"
@@ -134,13 +134,21 @@ if ($cleanVersion -match '\.(\d+)$') {
     $buildNum = [int]$cleanVersion
 }
 
+$r2CredPath = Join-Path $scriptDir "r2_credentials.json"
+$hasR2Creds = Test-Path $r2CredPath
+$defaultApkUrl = if ($hasR2Creds) {
+    "https://pub-4bdefe4ec784476eae543ebde4bd2f20.r2.dev/$assetName"
+} else {
+    "https://github.com/$repo/releases/download/$tag/$assetName"
+}
+
 $vData = [ordered]@{
     version = $cleanVersion
     build_number = $buildNum
     release_date = (Get-Date).ToString("yyyy-MM-dd")
     title = $releaseTitle
     release_notes = @($releaseNotes)
-    apk_url = "https://pub-4bdefe4ec784476eae543ebde4bd2f20.r2.dev/$assetName"
+    apk_url = $defaultApkUrl
     size_bytes = (Get-Item $apkPath).Length
     is_active = $true
     force_update = $false
@@ -151,13 +159,13 @@ Write-Output "Arquivo version.json atualizado automaticamente para v$cleanVersio
 Write-Output "`nFazendo upload para Cloudflare R2 (CDN Global sem egress)..."
 $r2Script = Join-Path $scriptDir "upload_to_r2.py"
 $r2Success = $false
-if (Test-Path $r2Script) {
+if ($hasR2Creds -and (Test-Path $r2Script)) {
     & python -X utf8 $r2Script -a "$apkPath" -v "$tag"
     if ($LASTEXITCODE -eq 0) {
         $r2Success = $true
     }
 } else {
-    Write-Warning "Script upload_to_r2.py nao encontrado em $r2Script"
+    Write-Warning "Credenciais/script do Cloudflare R2 indisponiveis neste ambiente; usando GitHub Releases como URL principal."
 }
 
 # Verificacao rigorosa: SO disparar push apos o arquivo estar 100% online no servidor
