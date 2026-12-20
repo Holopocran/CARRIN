@@ -11,6 +11,7 @@ import '../services/utils.dart';
 import '../services/community_price_service.dart';
 import '../services/sefaz_receipt_service.dart';
 import '../widgets/sefaz_webview_modal.dart';
+import '../widgets/design_motion_widgets.dart';
 import 'barcode_scanner_screen.dart';
 
 class ReceiptScannerScreen extends StatefulWidget {
@@ -110,7 +111,24 @@ class _ReceiptScannerScreenState extends State<ReceiptScannerScreen> {
       final inputImage = InputImage.fromFilePath(image.path);
       final RecognizedText recognizedText = await _textRecognizer.processImage(inputImage);
 
-      final parseResult = ReceiptParser.parseWithMetadata(recognizedText.text);
+      final ocrLines = <ReceiptOcrLine>[];
+      for (final block in recognizedText.blocks) {
+        for (final line in block.lines) {
+          if (line.text.trim().isEmpty) continue;
+          final box = line.boundingBox;
+          ocrLines.add(ReceiptOcrLine(
+            text: line.text,
+            left: box.left,
+            top: box.top,
+            right: box.right,
+            bottom: box.bottom,
+          ));
+        }
+      }
+
+      final parseResult = ocrLines.isNotEmpty
+          ? ReceiptParser.parseOcrLines(ocrLines, fallbackRawText: recognizedText.text)
+          : ReceiptParser.parseWithMetadata(recognizedText.text);
 
       setState(() {
         _extractedItems = parseResult.items;
@@ -248,9 +266,22 @@ class _ReceiptScannerScreenState extends State<ReceiptScannerScreen> {
         }
       }
 
+      if (_storeName == null && _cnpj != null) {
+        final resolved = await SefazReceiptService.instance
+            .lookupStoreNameByCnpj(_cnpj!)
+            .catchError((_) => null);
+        if (resolved != null && resolved.isNotEmpty && mounted) {
+          _storeName = resolved;
+        }
+      }
+
+      if (!mounted) return;
+
       setState(() {
         _isProcessing = false;
-        _statusMessage = 'NFC-e detectada (UF: ${_uf ?? 'BR'}, CNPJ: ${_cnpj ?? '-'}).';
+        _statusMessage = _storeName != null
+            ? 'NFC-e detectada ($_storeName • UF: ${_uf ?? 'BR'}).'
+            : 'NFC-e detectada (UF: ${_uf ?? 'BR'}, CNPJ: ${_cnpj ?? '-'}).';
       });
 
       final bool isCaptcha = e is SefazCaptchaException || e.toString().toLowerCase().contains('captcha');
@@ -260,9 +291,9 @@ class _ReceiptScannerScreenState extends State<ReceiptScannerScreen> {
 
       if (!mounted) return;
 
-      showDialog(
-        context: context,
-        builder: (ctx) => AlertDialog(
+      showDimmedModalDialog<void>(
+        context,
+        AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
           title: const Row(
             children: [
@@ -275,6 +306,7 @@ class _ReceiptScannerScreenState extends State<ReceiptScannerScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (_storeName != null) Text('Loja: $_storeName', style: const TextStyle(fontWeight: FontWeight.bold)),
               if (_uf != null) Text('Estado (UF): $_uf', style: const TextStyle(fontWeight: FontWeight.bold)),
               if (_cnpj != null) Text('CNPJ: $_cnpj'),
               const SizedBox(height: 8),
@@ -301,12 +333,12 @@ class _ReceiptScannerScreenState extends State<ReceiptScannerScreen> {
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(ctx),
+              onPressed: () => Navigator.pop(context),
               child: const Text('Agora não'),
             ),
             ElevatedButton.icon(
               onPressed: () {
-                Navigator.pop(ctx);
+                Navigator.pop(context);
                 _processImage(ImageSource.camera);
               },
               icon: const Icon(Icons.camera_alt, size: 16),
@@ -320,28 +352,30 @@ class _ReceiptScannerScreenState extends State<ReceiptScannerScreen> {
 
   void _editStoreNameDialog() {
     final ctrl = TextEditingController(text: _storeName ?? '');
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('Nome do Estabelecimento'),
-        content: TextField(
-          controller: ctrl,
-          decoration: const InputDecoration(labelText: 'Supermercado / Loja', hintText: 'Ex: Supermercados BH'),
-          textCapitalization: TextCapitalization.words,
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
-          ElevatedButton(
-            onPressed: () {
-              setState(() {
-                _storeName = ctrl.text.trim().isEmpty ? null : ctrl.text.trim();
-              });
-              Navigator.pop(ctx);
-            },
-            child: const Text('Salvar'),
+    showDimmedModalDialog<void>(
+      context,
+      Builder(
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: const Text('Nome do Estabelecimento'),
+          content: TextField(
+            controller: ctrl,
+            decoration: const InputDecoration(labelText: 'Supermercado / Loja', hintText: 'Ex: Supermercados BH'),
+            textCapitalization: TextCapitalization.words,
           ),
-        ],
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+            ElevatedButton(
+              onPressed: () {
+                setState(() {
+                  _storeName = ctrl.text.trim().isEmpty ? null : ctrl.text.trim();
+                });
+                Navigator.pop(ctx);
+              },
+              child: const Text('Salvar'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -365,11 +399,12 @@ class _ReceiptScannerScreenState extends State<ReceiptScannerScreen> {
       selectedMatchTarget = -2;
     }
 
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Editar Item do Cupom'),
+    showDimmedModalDialog<void>(
+      context,
+      Builder(
+        builder: (ctx) => StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            title: const Text('Editar Item do Cupom'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -494,6 +529,7 @@ class _ReceiptScannerScreenState extends State<ReceiptScannerScreen> {
               child: const Text('Salvar'),
             ),
           ],
+        ),
         ),
       ),
     );
@@ -766,6 +802,7 @@ class _ReceiptScannerScreenState extends State<ReceiptScannerScreen> {
                   // Lista de Itens com badge inteligente de correspondência
                   Expanded(
                     child: ListView.builder(
+                      physics: const BouncingScrollPhysics(),
                       itemCount: _extractedItems.length,
                       itemBuilder: (context, index) {
                         final item = _extractedItems[index];

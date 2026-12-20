@@ -1,6 +1,26 @@
 import '../models/item.dart';
 import '../providers/item_provider.dart';
 
+/// Linha OCR com caixa delimitadora (bounding box) para reconstrução espacial de colunas em cupons.
+class ReceiptOcrLine {
+  final String text;
+  final double left;
+  final double top;
+  final double right;
+  final double bottom;
+
+  const ReceiptOcrLine({
+    required this.text,
+    required this.left,
+    required this.top,
+    required this.right,
+    required this.bottom,
+  });
+
+  double get centerY => (top + bottom) / 2.0;
+  double get height => (bottom - top).abs();
+}
+
 /// Resultado estruturado da análise de um cupom fiscal.
 class ReceiptParseResult {
   final String? storeName;
@@ -39,11 +59,16 @@ class ReceiptParseResult {
 class ReceiptParser {
   // Palavras-chave fiscais e de rodapé que nunca devem ser tratadas como produtos
   static final Set<String> _ignoredKeywords = {
-    'total',
     'subtotal',
+    'sub-total',
     'valor a pagar',
     'valor total',
     'total a pagar',
+    'total r\$',
+    'qtd total',
+    'qtd. total',
+    'qtde total',
+    'qtde. total',
     'valor pago',
     'pagamento',
     'dinheiro',
@@ -62,7 +87,10 @@ class ReceiptParser {
     'chave de acesso',
     'cnpj',
     'inscricao',
-    'extrato',
+    'extrato sat',
+    'extrato no',
+    'extrato nº',
+    'extrato do',
     'nfc-e',
     'nfce',
     'sat',
@@ -77,6 +105,8 @@ class ReceiptParser {
     'descricao',
     'vl unit',
     'vl total',
+    'vl. unit',
+    'vl. total',
     'documento auxiliar',
   };
 
@@ -90,6 +120,68 @@ class ReceiptParser {
   /// Analisa o texto bruto OCR de um cupom e extrai a lista de itens (compatibilidade direta).
   static List<Item> parse(String text) {
     return parseWithMetadata(text).items;
+  }
+
+  /// Reconstrói linhas visuais horizontais a partir das coordenadas (bounding boxes) do OCR,
+  /// evitando que nomes de produtos e preços em colunas separadas de cupons térmicos se percam.
+  static String reconstructLinesFromBoxes(List<ReceiptOcrLine> ocrLines) {
+    final valid = ocrLines.where((l) => l.text.trim().isNotEmpty).toList();
+    if (valid.isEmpty) return '';
+
+    valid.sort((a, b) {
+      final dy = a.centerY.compareTo(b.centerY);
+      if (dy != 0) return dy;
+      return a.left.compareTo(b.left);
+    });
+
+    final List<List<ReceiptOcrLine>> rows = [];
+    for (final line in valid) {
+      bool placed = false;
+      for (final row in rows) {
+        final avgY = row.fold<double>(0.0, (s, e) => s + e.centerY) / row.length;
+        final avgH = row.fold<double>(0.0, (s, e) => s + e.height) / row.length;
+        final refH = avgH > 0 ? avgH : (line.height > 0 ? line.height : 20.0);
+        final tolerance = (refH * 0.6).clamp(8.0, 28.0);
+        if ((line.centerY - avgY).abs() <= tolerance) {
+          row.add(line);
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        rows.add([line]);
+      }
+    }
+
+    rows.sort((a, b) {
+      final ay = a.fold<double>(0.0, (s, e) => s + e.centerY) / a.length;
+      final by = b.fold<double>(0.0, (s, e) => s + e.centerY) / b.length;
+      return ay.compareTo(by);
+    });
+
+    final buffer = StringBuffer();
+    for (final row in rows) {
+      row.sort((a, b) => a.left.compareTo(b.left));
+      final joined = row.map((e) => e.text.trim()).join(' ').trim();
+      if (joined.isNotEmpty) {
+        buffer.writeln(joined);
+      }
+    }
+    return buffer.toString();
+  }
+
+  /// Analisa linhas OCR com bounding box, reconstruindo colunas horizontais antes do parse.
+  static ReceiptParseResult parseOcrLines(
+    List<ReceiptOcrLine> ocrLines, {
+    String? fallbackRawText,
+  }) {
+    final reconstructed = reconstructLinesFromBoxes(ocrLines);
+    final spatialResult = parseWithMetadata(reconstructed);
+    if (spatialResult.items.isNotEmpty || fallbackRawText == null || fallbackRawText.trim().isEmpty) {
+      return spatialResult;
+    }
+    final fallbackResult = parseWithMetadata(fallbackRawText);
+    return fallbackResult.items.isNotEmpty ? fallbackResult : spatialResult;
   }
 
   /// Analisa o texto bruto OCR extraindo itens e metadados fiscais (estabelecimento, CNPJ, NFC-e).
@@ -387,7 +479,19 @@ class ReceiptParser {
   }
 
   static bool _isIgnoredLine(String line) {
-    final lower = line.toLowerCase();
+    final lower = line.toLowerCase().trim();
+    // Evita descartar produtos legítimos como "Colgate Total 12" ou "Extrato de Tomate"
+    if (RegExp(r'^total(?:\s|$|:|r\$|\.)').hasMatch(lower)) {
+      return true;
+    }
+    if (RegExp(r'^extrato\b').hasMatch(lower) &&
+        !lower.contains('tomate') &&
+        !lower.contains('soja') &&
+        !lower.contains('baunilha') &&
+        !lower.contains('propolis') &&
+        !lower.contains('elefante')) {
+      return true;
+    }
     for (final kw in _ignoredKeywords) {
       if (lower.startsWith(kw) || lower.contains(' $kw') || lower.contains('$kw ')) {
         return true;
@@ -397,7 +501,8 @@ class ReceiptParser {
   }
 
   static bool _isIgnoredKeyword(String name) {
-    final lower = name.toLowerCase();
+    final lower = name.toLowerCase().trim();
+    if (lower == 'total' || lower == 'extrato') return true;
     for (final kw in _ignoredKeywords) {
       if (lower == kw || lower.startsWith('$kw ') || lower.endsWith(' $kw')) {
         return true;

@@ -12,6 +12,7 @@ import 'shopping_list_screen.dart';
 import 'receipt_scanner_screen.dart';
 import '../widgets/join_shared_list_sheet.dart';
 import '../widgets/export_list_items_sheet.dart';
+import '../widgets/design_motion_widgets.dart';
 
 class MonthSelectionScreen extends StatefulWidget {
   const MonthSelectionScreen({super.key});
@@ -90,23 +91,7 @@ class _MonthSelectionScreenState extends State<MonthSelectionScreen> with Automa
   }
 
   void _showAnimatedDialog(BuildContext context, Widget dialog) {
-    showGeneralDialog(
-      context: context,
-      barrierDismissible: true,
-      barrierLabel: '',
-      transitionDuration: const Duration(milliseconds: 300),
-      pageBuilder: (context, anim1, anim2) => dialog,
-      transitionBuilder: (context, anim1, anim2, child) {
-        final curve = Curves.easeOutBack.transform(anim1.value);
-        return Transform.scale(
-          scale: curve,
-          child: Opacity(
-            opacity: anim1.value,
-            child: child,
-          ),
-        );
-      },
-    );
+    showDimmedModalDialog<void>(context, dialog);
   }
 
   @override
@@ -152,7 +137,7 @@ class _MonthSelectionScreenState extends State<MonthSelectionScreen> with Automa
             ) : null,
           ),
           body: AnimatedSwitcher(
-            duration: useAnimations ? const Duration(milliseconds: 400) : Duration.zero,
+            duration: useAnimations ? DesignMotion.standard : Duration.zero,
             child: !_shouldShowContent && !hasData && provider.isMonthsLoading
                 ? const Center(child: CartLoadingIndicator(key: ValueKey('carrinhos_loader'), message: 'Buscando seus carrinhos...'))
                 : provider.months.isEmpty
@@ -228,10 +213,10 @@ class _MonthSelectionScreenState extends State<MonthSelectionScreen> with Automa
                                       if (!useAnimations) return card;
                                       return AnimationConfiguration.staggeredGrid(
                                         position: index,
-                                        duration: const Duration(milliseconds: 600),
-                                        delay: const Duration(milliseconds: 50),
+                                        duration: const Duration(milliseconds: 300),
+                                        delay: const Duration(milliseconds: 30),
                                         columnCount: crossAxisCount,
-                                        child: SlideAnimation(verticalOffset: 30.0, child: FadeInAnimation(child: card)),
+                                        child: SlideAnimation(verticalOffset: 24.0, child: FadeInAnimation(child: card)),
                                       );
                                     },
                                   ),
@@ -261,68 +246,67 @@ class _MonthSelectionScreenState extends State<MonthSelectionScreen> with Automa
     final double boughtItems = summary?['boughtItems'] ?? 0.0;
     Color statusColor = balance < 0 ? Colors.redAccent : (balance < 100 ? Colors.orangeAccent : Colors.green);
     
-    return Container(
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor, 
-        borderRadius: BorderRadius.circular(24), 
-        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 12, offset: const Offset(0, 4))]
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(24),
-          onTap: () async {
-            if (_openingMonth != null) return;
-            setState(() {
-              _openingMonth = title;
-            });
-            try {
-              await provider.switchMonth(title);
-              if (context.mounted) {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const ShoppingListScreen()),
-                );
+    return ElasticPress(
+      pressedScale: 0.97,
+      child: Container(
+        decoration: BoxDecoration(
+          color: Theme.of(context).cardColor, 
+          borderRadius: BorderRadius.circular(24), 
+          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 12, offset: const Offset(0, 4))]
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(24),
+            onTap: () async {
+              if (_openingMonth != null) return;
+              setState(() {
+                _openingMonth = title;
+              });
+              try {
+                await provider.switchMonth(title);
+                if (context.mounted) {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const ShoppingListScreen()),
+                  );
+                }
+              } finally {
+                if (mounted) {
+                  setState(() {
+                    _openingMonth = null;
+                  });
+                }
               }
-            } finally {
-              if (mounted) {
-                setState(() {
-                  _openingMonth = null;
-                });
-              }
-            }
-          },
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Expanded(
-                      child: Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(8), 
-                            decoration: BoxDecoration(
-                              color: provider.isMonthFinalized(title)
-                                ? Colors.green.withValues(alpha: 0.1)
-                                : Colors.blueAccent.withValues(alpha: 0.1), 
-                              shape: BoxShape.circle
-                            ), 
-                            child: _openingMonth == title
-                              ? const SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: CircularProgressIndicator(strokeWidth: 2),
-                                )
-                              : Icon(
-                                  provider.isMonthFinalized(title) ? Icons.lock : Icons.calendar_month, 
-                                  color: provider.isMonthFinalized(title) ? Colors.green : Colors.blueAccent, 
-                                  size: 20
-                                )
-                          ),
+            },
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Row(
+                          children: [
+                            FrostedIconBadge(
+                              color: provider.isMonthFinalized(title) ? Colors.green : Colors.blueAccent,
+                              size: 38,
+                              borderRadius: 14,
+                              blurSigma: 6,
+                              child: _openingMonth == title
+                                  ? const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    )
+                                  : Icon(
+                                      provider.isMonthFinalized(title) ? Icons.lock : Icons.calendar_month,
+                                      color: provider.isMonthFinalized(title) ? Colors.green : Colors.blueAccent,
+                                      size: 20,
+                                    ),
+                            ),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Row(
@@ -389,6 +373,7 @@ class _MonthSelectionScreenState extends State<MonthSelectionScreen> with Automa
             ),
           ),
         ),
+      ),
       ),
     );
   }

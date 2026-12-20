@@ -11,6 +11,7 @@ import '../widgets/interactive_tab_tutorial.dart';
 import '../services/app_update_service.dart';
 import '../services/notification_service.dart';
 import '../widgets/app_update_dialog.dart';
+import '../widgets/design_motion_widgets.dart';
 
 class MainScreen extends StatefulWidget {
   static final ValueNotifier<int> activeTabNotifier = ValueNotifier<int>(0);
@@ -25,6 +26,7 @@ class MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   int _currentIndex = 0;
   late PageController _pageController;
   Timer? _tutorialSettleTimer;
+  Timer? _updateCheckTimer;
   int? _programmaticTargetIndex;
 
   TutorialSection _sectionForTab(int index) {
@@ -72,8 +74,9 @@ class MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
       );
       _scheduleTabTutorial(_currentIndex, delay: const Duration(milliseconds: 220));
 
-      // Checagem automática de nova versão na abertura do app
-      Future.delayed(const Duration(milliseconds: 2000), () async {
+      // Checagem automática de nova versão na abertura do app (cancelável no dispose)
+      _updateCheckTimer?.cancel();
+      _updateCheckTimer = Timer(const Duration(milliseconds: 2000), () async {
         if (!mounted) return;
         await NotificationService().checkAndSyncDismissedNotifications();
         AppUpdateService.instance.checkForUpdate().then((info) async {
@@ -104,6 +107,7 @@ class MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
   void dispose() {
     MainScreen.isReady = false;
     _tutorialSettleTimer?.cancel();
+    _updateCheckTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _pageController.dispose();
     super.dispose();
@@ -134,7 +138,7 @@ class MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
     _programmaticTargetIndex = index;
     await _pageController.animateToPage(
       index,
-      duration: const Duration(milliseconds: 260),
+      duration: const Duration(milliseconds: 220),
       curve: Curves.easeOutCubic,
     );
     if (!mounted) return;
@@ -205,25 +209,25 @@ class MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
                 showUnselectedLabels: true,
                 selectedLabelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
                 unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w500, fontSize: 11),
-                items: const [
+                items: [
                   BottomNavigationBarItem(
-                    icon: Icon(Icons.home_outlined),
-                    activeIcon: Icon(Icons.home),
+                    icon: const Icon(Icons.home_outlined),
+                    activeIcon: _buildActiveNavIcon(Icons.home, 0),
                     label: 'Início',
                   ),
                   BottomNavigationBarItem(
-                    icon: Icon(Icons.shopping_cart_outlined),
-                    activeIcon: Icon(Icons.shopping_cart),
+                    icon: const Icon(Icons.shopping_cart_outlined),
+                    activeIcon: _buildActiveNavIcon(Icons.shopping_cart, 1),
                     label: 'Carrinhos',
                   ),
                   BottomNavigationBarItem(
-                    icon: Icon(Icons.bar_chart_outlined),
-                    activeIcon: Icon(Icons.bar_chart),
+                    icon: const Icon(Icons.bar_chart_outlined),
+                    activeIcon: _buildActiveNavIcon(Icons.bar_chart, 2),
                     label: 'Análises',
                   ),
                   BottomNavigationBarItem(
-                    icon: Icon(Icons.settings_outlined),
-                    activeIcon: Icon(Icons.settings),
+                    icon: const Icon(Icons.settings_outlined),
+                    activeIcon: _buildActiveNavIcon(Icons.settings, 3),
                     label: 'Ajustes',
                   ),
                 ],
@@ -231,6 +235,21 @@ class MainScreenState extends State<MainScreen> with WidgetsBindingObserver {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildActiveNavIcon(IconData icon, int tabIndex) {
+    return PulseConfirmWidget(
+      trigger: _currentIndex == tabIndex,
+      maxScale: 1.15,
+      child: FrostedIconBadge(
+        icon: icon,
+        color: Theme.of(context).primaryColor,
+        size: 36,
+        iconSize: 20,
+        borderRadius: 12,
+        blurSigma: 6,
       ),
     );
   }

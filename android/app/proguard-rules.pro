@@ -37,9 +37,16 @@
 -keep class com.baseflow.printing.** { *; }
 -keep class net.nfet.pdf.** { *; }
 
-# ML Kit Text Recognition (Latino)
+# ML Kit Text Recognition (Latino) e Barcode Scanning (mobile_scanner)
 -keep class com.google.mlkit.vision.text.** { *; }
+-keep class com.google.mlkit.vision.barcode.** { *; }
+-keep class com.google.mlkit.vision.common.** { *; }
+-keep class com.google.mlkit.common.** { *; }
 -keep class com.google.android.gms.internal.mlkit_vision_text_common.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_barcode.** { *; }
+-keep class com.google.android.gms.internal.mlkit_vision_barcode_bundled.** { *; }
+-keep class dev.steenbakker.mobile_scanner.** { *; }
+-dontwarn com.google.mlkit.**
 
 # Ignorar classes de línguas não utilizadas (Chinês, Japonês, etc) que causam erro no R8
 -dontwarn com.google.mlkit.vision.text.chinese.**

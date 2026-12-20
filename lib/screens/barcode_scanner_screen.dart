@@ -5,9 +5,11 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:vibration/vibration.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:permission_handler/permission_handler.dart';
 import '../models/item.dart';
 import '../services/shelf_tag_parser.dart';
 import '../widgets/shelf_tag_selection_sheet.dart';
+import '../widgets/design_motion_widgets.dart';
 
 const Color _emeraldColor = Color(0xFF10B981);
 
@@ -26,6 +28,8 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen>
   late final Animation<double> _animation;
   bool _found = false;
   bool _isAnalyzingFrame = false;
+  bool _isPickingTagPhoto = false;
+  bool _didPopWithResult = false;
   String? _processingLabel;
 
   @override
@@ -76,7 +80,7 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen>
   }
 
   Future<void> _onDetect(BarcodeCapture capture) async {
-    if (_found || _isAnalyzingFrame) return;
+    if (_found || _isAnalyzingFrame || _isPickingTagPhoto) return;
     String? code;
     for (final barcode in capture.barcodes) {
       final candidate = barcode.rawValue?.trim() ?? barcode.displayValue?.trim();
@@ -226,8 +230,16 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen>
   }
 
   Future<void> _scanShelfTag() async {
+    if (_isAnalyzingFrame || _isPickingTagPhoto) return;
+    _isPickingTagPhoto = true;
     String? capturedPath;
     try {
+      // Libera a câmera do CameraX (MobileScanner) antes de abrir o app de câmera do Android
+      // para evitar conflito de lock exclusivo que trava ou retorna tela preta em vários aparelhos.
+      try {
+        await controller.stop();
+      } catch (_) {}
+
       final picker = ImagePicker();
       final image = await picker.pickImage(
         source: ImageSource.camera,
@@ -311,6 +323,7 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen>
                     textColor: Colors.white,
                     onPressed: () {
                       if (!mounted) return;
+                      _didPopWithResult = true;
                       final payload = jsonEncode({
                         'name': result.productName,
                         'barcode': result.barcode,
@@ -330,6 +343,7 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen>
         context,
         tagResult: result,
         onPriceSelected: (selectedPrice, prodName, barcode) {
+          _didPopWithResult = true;
           final payload = jsonEncode({
             'name': prodName,
             'barcode': barcode,
@@ -357,7 +371,84 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen>
           ),
         );
       }
+    } finally {
+      if (capturedPath != null) {
+        await _deleteTempFileQuietly(capturedPath);
+      }
+      _isPickingTagPhoto = false;
+      if (mounted && !_didPopWithResult) {
+        try {
+          await controller.start();
+        } catch (_) {}
+      }
     }
+  }
+
+  Widget _buildCameraError(BuildContext context, MobileScannerException error) {
+    final isDenied = error.errorCode == MobileScannerErrorCode.permissionDenied;
+    final isUnsupported = error.errorCode == MobileScannerErrorCode.unsupported;
+    final String message = isDenied
+        ? 'Permissão da câmera negada. Autorize a câmera nas configurações para escanear códigos e etiquetas.'
+        : isUnsupported
+            ? 'Este aparelho não possui suporte compatível para o leitor de câmera.'
+            : 'Não foi possível iniciar a câmera (${error.errorDetails?.message ?? error.errorCode.name}).';
+
+    return Container(
+      color: Colors.black,
+      padding: const EdgeInsets.symmetric(horizontal: 28),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              isDenied ? Icons.no_photography_rounded : Icons.videocam_off_rounded,
+              color: Colors.white70,
+              size: 56,
+            ),
+            const SizedBox(height: 16),
+            Text(
+              isDenied ? 'Câmera sem permissão' : 'Câmera indisponível',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white70, fontSize: 13.5),
+            ),
+            const SizedBox(height: 22),
+            if (isDenied)
+              ElevatedButton.icon(
+                onPressed: () => openAppSettings(),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _emeraldColor,
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size(200, 48),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+                icon: const Icon(Icons.settings_rounded),
+                label: const Text('Abrir Configurações', style: TextStyle(fontWeight: FontWeight.bold)),
+              )
+            else if (!isUnsupported)
+              ElevatedButton.icon(
+                onPressed: () => controller.start(),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _emeraldColor,
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size(180, 48),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+                icon: const Icon(Icons.refresh_rounded),
+                label: const Text('Tentar Novamente', style: TextStyle(fontWeight: FontWeight.bold)),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -418,11 +509,12 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen>
           return Stack(
             fit: StackFit.expand,
             children: [
-              // Câmera MobileScanner fluida
+              // Câmera MobileScanner fluida com tratamento explícito de permissão/erro
               MobileScanner(
                 controller: controller,
                 fit: BoxFit.cover,
                 onDetect: _onDetect,
+                errorBuilder: (context, error, child) => _buildCameraError(context, error),
               ),
 
               // Overlay moderno e minimalista com recorte central arredondado
@@ -466,7 +558,7 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen>
                 },
               ),
 
-              // Botão único e limpo de câmera para fotografar etiqueta
+              // Botão único e limpo de câmera para fotografar etiqueta (com efeito elástico)
               if (!widget.title.contains('NFC-e'))
                 Positioned(
                   bottom: MediaQuery.of(context).padding.bottom + 32,
@@ -475,26 +567,29 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen>
                   child: Center(
                     child: Tooltip(
                       message: 'Tirar foto da etiqueta',
-                      child: GestureDetector(
-                        onTap: _isAnalyzingFrame ? null : _scanShelfTag,
-                        child: Container(
-                          width: 76,
-                          height: 76,
-                          padding: const EdgeInsets.all(4),
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white, width: 3.5),
-                            color: Colors.black.withValues(alpha: 0.25),
-                          ),
+                      child: ElasticPress(
+                        pressedScale: 0.90,
+                        child: GestureDetector(
+                          onTap: _isAnalyzingFrame ? null : _scanShelfTag,
                           child: Container(
-                            decoration: const BoxDecoration(
+                            width: 76,
+                            height: 76,
+                            padding: const EdgeInsets.all(4),
+                            decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              color: Colors.white,
+                              border: Border.all(color: Colors.white, width: 3.5),
+                              color: Colors.black.withValues(alpha: 0.25),
                             ),
-                            child: const Icon(
-                              Icons.camera_alt_rounded,
-                              color: Colors.black87,
-                              size: 32,
+                            child: Container(
+                              decoration: const BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: Colors.white,
+                              ),
+                              child: const Icon(
+                                Icons.camera_alt_rounded,
+                                color: Colors.black87,
+                                size: 32,
+                              ),
                             ),
                           ),
                         ),

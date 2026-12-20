@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/utils.dart';
+import 'design_motion_widgets.dart';
 
 /// Interactive floating popup calculator for shopping math and price comparisons.
 class FloatingCalculatorPopup extends StatefulWidget {
@@ -10,22 +11,9 @@ class FloatingCalculatorPopup extends StatefulWidget {
 
   /// Static helper to display the floating calculator modal dialog.
   static Future<void> show(BuildContext context, {Function(double value)? onUseValue}) {
-    return showGeneralDialog(
-      context: context,
-      barrierDismissible: true,
-      barrierLabel: 'Calculadora',
-      transitionDuration: const Duration(milliseconds: 250),
-      pageBuilder: (ctx, anim1, anim2) => FloatingCalculatorPopup(onUseValue: onUseValue),
-      transitionBuilder: (ctx, anim1, anim2, child) {
-        final curve = Curves.easeOutBack.transform(anim1.value);
-        return Transform.scale(
-          scale: curve,
-          child: Opacity(
-            opacity: anim1.value,
-            child: child,
-          ),
-        );
-      },
+    return showDimmedModalDialog<void>(
+      context,
+      FloatingCalculatorPopup(onUseValue: onUseValue),
     );
   }
 
@@ -209,8 +197,14 @@ class _FloatingCalculatorPopupState extends State<FloatingCalculatorPopup> {
                 children: [
                   Row(
                     children: [
-                      Icon(Icons.calculate_rounded, color: primaryColor, size: 24),
-                      const SizedBox(width: 8),
+                      FrostedIconBadge(
+                        icon: Icons.calculate_rounded,
+                        color: primaryColor,
+                        size: 36,
+                        iconSize: 20,
+                        borderRadius: 12,
+                      ),
+                      const SizedBox(width: 10),
                       Text(
                         'Calculadora',
                         style: TextStyle(
@@ -383,32 +377,35 @@ class _FloatingCalculatorPopupState extends State<FloatingCalculatorPopup> {
 
     return _FlexButton(
       flex: flex,
-      child: Material(
-        color: color,
-        borderRadius: BorderRadius.circular(16),
-        child: InkWell(
+      child: ElasticPress(
+        pressedScale: 0.93,
+        child: Material(
+          color: color,
           borderRadius: BorderRadius.circular(16),
-          onTap: onTap,
-          child: Container(
-            height: 50,
-            alignment: Alignment.center,
-            decoration: isDark ? BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: isOp 
-                  ? const Color(0xFF3B487A)
-                  : (label == 'C' 
-                      ? Colors.redAccent.withValues(alpha: 0.4) 
-                      : (label == '=' ? Colors.transparent : Colors.white.withValues(alpha: 0.12))),
-                width: 1.2,
-              ),
-            ) : null,
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: isOp ? 22 : 19,
-                fontWeight: FontWeight.bold,
-                color: textColor ?? (isDark ? Colors.white : Colors.black87),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: onTap,
+            child: Container(
+              height: 50,
+              alignment: Alignment.center,
+              decoration: isDark ? BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: isOp 
+                    ? const Color(0xFF3B487A)
+                    : (label == 'C' 
+                        ? Colors.redAccent.withValues(alpha: 0.4) 
+                        : (label == '=' ? Colors.transparent : Colors.white.withValues(alpha: 0.12))),
+                  width: 1.2,
+                ),
+              ) : null,
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: isOp ? 22 : 19,
+                  fontWeight: FontWeight.bold,
+                  color: textColor ?? (isDark ? Colors.white : Colors.black87),
+                ),
               ),
             ),
           ),

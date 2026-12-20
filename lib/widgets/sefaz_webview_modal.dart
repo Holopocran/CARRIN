@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import '../services/receipt_parser.dart';
 import '../services/sefaz_receipt_service.dart';
+import 'design_motion_widgets.dart';
 
 /// Modal com WebView embutida para contornar proteções WAF (como F5 BIG-IP / CAPTCHA)
 /// e extrair automaticamente os produtos de notas fiscais da SEFAZ.
@@ -33,6 +34,7 @@ class SefazWebViewModal extends StatefulWidget {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      barrierColor: DesignMotion.dimmedBarrierColor,
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -120,10 +122,13 @@ class _SefazWebViewModalState extends State<SefazWebViewModal> {
       // Verifica se a tabela de produtos está presente
       final lower = html.toLowerCase();
       final hasTable = lower.contains('txttit') ||
+          lower.contains('txttit2') ||
           lower.contains('fixo-prod-desc') ||
           lower.contains('item +') ||
           lower.contains('rcod') ||
-          lower.contains('rvlunit');
+          lower.contains('rvlunit') ||
+          lower.contains('id="mytable"') ||
+          lower.contains("id='mytable'");
 
       if (!hasTable) return;
 

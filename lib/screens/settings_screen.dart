@@ -12,6 +12,7 @@ import '../widgets/interactive_tab_tutorial.dart';
 import '../services/utils.dart';
 import '../services/app_update_service.dart';
 import '../widgets/app_update_dialog.dart';
+import '../widgets/design_motion_widgets.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -277,23 +278,7 @@ class SettingsScreen extends StatelessWidget {
   }
 
   void _showAnimatedDialog(BuildContext context, Widget dialog) {
-    showGeneralDialog(
-      context: context,
-      barrierDismissible: true,
-      barrierLabel: '',
-      transitionDuration: const Duration(milliseconds: 300),
-      pageBuilder: (context, anim1, anim2) => dialog,
-      transitionBuilder: (context, anim1, anim2, child) {
-        final curve = Curves.easeOutBack.transform(anim1.value);
-        return Transform.scale(
-          scale: curve,
-          child: Opacity(
-            opacity: anim1.value,
-            child: child,
-          ),
-        );
-      },
-    );
+    showDimmedModalDialog<void>(context, dialog);
   }
 
   void _showClearCacheDialog(BuildContext context, ItemProvider provider) {

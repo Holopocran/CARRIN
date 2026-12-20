@@ -11,6 +11,8 @@ import 'month_selection_screen.dart';
 import 'statistics_screen.dart';
 import 'shopping_list_screen.dart';
 import 'accounts_screen.dart';
+import 'receipt_scanner_screen.dart';
+import '../widgets/design_motion_widgets.dart';
 import '../widgets/supermarket_avatar.dart';
 import 'package:reorderable_grid_view/reorderable_grid_view.dart';
 
@@ -45,10 +47,10 @@ class _DashboardScreenState extends State<DashboardScreen> with TickerProviderSt
     super.initState();
     _loadCardOrder();
     
-    // Setup for the animated circular progress gauge
+    // Setup for the animated circular progress gauge (Limite de 400 ms)
     _gaugeController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1800),
+      duration: DesignMotion.maxThreshold,
     );
     
     _gaugeAnimation = Tween<double>(begin: 0, end: 0).animate(
@@ -193,7 +195,7 @@ class _DashboardScreenState extends State<DashboardScreen> with TickerProviderSt
                   ),
                   SliverToBoxAdapter(
                     child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 400),
+                      duration: DesignMotion.standard,
                       child: !_shouldShowContent && provider.dashboardData['total'] == 0 && !provider.months.isNotEmpty
                         ? SizedBox(
                             height: MediaQuery.of(context).size.height * 0.7,
@@ -361,7 +363,9 @@ class _DashboardScreenState extends State<DashboardScreen> with TickerProviderSt
         ),
         const SizedBox(height: 32),
         _buildGauge(total, percent, provider),
-        const SizedBox(height: 40),
+        const SizedBox(height: 24),
+        _buildFrequentQuickActions(provider),
+        const SizedBox(height: 24),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
           child: ReorderableGridView.count(
@@ -529,6 +533,116 @@ class _DashboardScreenState extends State<DashboardScreen> with TickerProviderSt
       ),
     );
   }
+  /// 7) USO FREQUENTE + 9) LEI DE HICK + 8) LEI DE FITTS:
+  /// 3 atalhos diretos com área confortável para as ações mais frequentes no mercado.
+  Widget _buildFrequentQuickActions(ItemProvider provider) {
+    final primary = Theme.of(context).primaryColor;
+    final cardColor = Theme.of(context).cardColor;
+
+    Future<void> openActiveList() async {
+      final targetMonth = provider.realCurrentMonthName;
+      if (provider.months.contains(targetMonth)) {
+        await provider.switchMonth(targetMonth);
+      } else if (provider.months.isNotEmpty) {
+        final target = provider.currentMonth.isNotEmpty && provider.months.contains(provider.currentMonth)
+            ? provider.currentMonth
+            : provider.months.last;
+        await provider.switchMonth(target);
+      } else {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Crie um carrinho primeiro para acessar a lista.')),
+          );
+        }
+        return;
+      }
+      if (mounted) {
+        Navigator.push(context, MaterialPageRoute(builder: (_) => const ShoppingListScreen()));
+      }
+    }
+
+    Widget buildShortcut({
+      required IconData icon,
+      required String label,
+      required Color color,
+      required VoidCallback onTap,
+    }) {
+      return Expanded(
+        child: ElasticPress(
+          pressedScale: 0.95,
+          child: Material(
+            color: cardColor,
+            borderRadius: BorderRadius.circular(18),
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(18),
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 68),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: color.withValues(alpha: 0.14)),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    FrostedIconBadge(
+                      icon: icon,
+                      color: color,
+                      size: 34,
+                      iconSize: 18,
+                      borderRadius: 11,
+                      blurSigma: 6,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 24),
+      child: Row(
+        children: [
+          buildShortcut(
+            icon: Icons.shopping_basket_rounded,
+            label: 'Lista Atual',
+            color: primary,
+            onTap: openActiveList,
+          ),
+          const SizedBox(width: 10),
+          buildShortcut(
+            icon: Icons.receipt_long_rounded,
+            label: 'Nota Fiscal',
+            color: const Color(0xFF10B981),
+            onTap: () {
+              Navigator.push(context, MaterialPageRoute(builder: (_) => const ReceiptScannerScreen()));
+            },
+          ),
+          const SizedBox(width: 10),
+          buildShortcut(
+            icon: Icons.auto_graph_rounded,
+            label: 'Análises',
+            color: Colors.blueAccent,
+            onTap: () {
+              Navigator.push(context, MaterialPageRoute(builder: (_) => const StatisticsScreen()));
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildStatCard({required Key key, required String title, required double value, required IconData icon, required Color color, VoidCallback? onTap}) {
     return Container(
       key: key,
@@ -537,29 +651,45 @@ class _DashboardScreenState extends State<DashboardScreen> with TickerProviderSt
         borderRadius: BorderRadius.circular(24),
         boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.03), blurRadius: 10, offset: const Offset(0, 4))],
       ),
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(24),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
+      child: ElasticPress(
+        pressedScale: 0.96,
+        child: Material(
+          color: Colors.transparent,
           borderRadius: BorderRadius.circular(24),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Icon(icon, color: color.withValues(alpha: 0.6), size: 20), Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle))]),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title, style: const TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.w500)),
-                    const SizedBox(height: 2),
-                    CountingText(value: value, style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: color == Colors.redAccent ? Colors.redAccent : null)),
-                  ],
-                ),
-              ],
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(24),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      FrostedIconBadge(
+                        icon: icon,
+                        color: color,
+                        size: 32,
+                        iconSize: 17,
+                        borderRadius: 10,
+                        blurSigma: 6,
+                      ),
+                      Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+                    ],
+                  ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title, style: const TextStyle(fontSize: 11, color: Colors.grey, fontWeight: FontWeight.w500)),
+                      const SizedBox(height: 2),
+                      CountingText(value: value, style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: color == Colors.redAccent ? Colors.redAccent : null)),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -670,23 +800,7 @@ class _DashboardScreenState extends State<DashboardScreen> with TickerProviderSt
 
 
   void _showGeneralAnimatedDialog(BuildContext context, Widget dialog) {
-    showGeneralDialog(
-      context: context,
-      barrierDismissible: true,
-      barrierLabel: '',
-      transitionDuration: const Duration(milliseconds: 300),
-      pageBuilder: (context, anim1, anim2) => dialog,
-      transitionBuilder: (context, anim1, anim2, child) {
-        final curve = Curves.easeOutBack.transform(anim1.value);
-        return Transform.scale(
-          scale: curve,
-          child: Opacity(
-            opacity: anim1.value,
-            child: child,
-          ),
-        );
-      },
-    );
+    showDimmedModalDialog<void>(context, dialog);
   }
 
   Widget _buildActionCard({required Key key, required String title, required String subtitle, required IconData icon, required VoidCallback onTap}) {
@@ -700,28 +814,38 @@ class _DashboardScreenState extends State<DashboardScreen> with TickerProviderSt
         borderRadius: BorderRadius.circular(24),
         border: Border.all(color: Colors.grey.withValues(alpha: 0.05)),
       ),
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(24),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
+      child: ElasticPress(
+        pressedScale: 0.96,
+        child: Material(
+          color: Colors.transparent,
           borderRadius: BorderRadius.circular(24),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Icon(icon, color: iconColor.withValues(alpha: 0.9), size: 24),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
-                    Text(subtitle, style: const TextStyle(fontSize: 10, color: Colors.grey)),
-                  ],
-                ),
-              ],
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(24),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  FrostedIconBadge(
+                    icon: icon,
+                    color: iconColor,
+                    size: 34,
+                    iconSize: 18,
+                    borderRadius: 11,
+                    blurSigma: 6,
+                  ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                      Text(subtitle, style: const TextStyle(fontSize: 10, color: Colors.grey)),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         ),

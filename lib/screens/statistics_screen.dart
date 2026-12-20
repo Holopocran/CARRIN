@@ -11,6 +11,7 @@ import '../widgets/cart_loading_indicator.dart';
 import '../services/utils.dart';
 import 'shopping_list_screen.dart';
 import 'buyer_profile_screen.dart';
+import '../widgets/design_motion_widgets.dart';
 
 class StatisticsScreen extends StatefulWidget {
   const StatisticsScreen({super.key});
@@ -121,7 +122,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> with AutomaticKeepA
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1000),
           child: AnimatedSwitcher(
-            duration: useListAnimations ? const Duration(milliseconds: 400) : Duration.zero,
+            duration: useListAnimations ? DesignMotion.standard : Duration.zero,
             child: (!_shouldShowContent && provider.cachedSummary.isEmpty)
               ? const Center(child: CartLoadingIndicator(key: ValueKey('stats_loader'), message: 'Analisando planilhas...'))
               : filteredMonths.isEmpty 
@@ -162,9 +163,9 @@ class _StatisticsScreenState extends State<StatisticsScreen> with AutomaticKeepA
                       key: ValueKey('stats_limiter_' + _animEpoch.toString()),
                       child: Column(
                         children: AnimationConfiguration.toStaggeredList(
-                          duration: useListAnimations ? const Duration(milliseconds: 600) : Duration.zero,
-                          delay: useListAnimations ? const Duration(milliseconds: 80) : Duration.zero,
-                          childAnimationBuilder: (widget) => useListAnimations ? ScaleAnimation(scale: 0.8, curve: Curves.easeOutBack, child: SlideAnimation(verticalOffset: 40.0, curve: Curves.easeOutCubic, child: FadeInAnimation(child: widget))) : widget,
+                          duration: useListAnimations ? const Duration(milliseconds: 320) : Duration.zero,
+                          delay: useListAnimations ? const Duration(milliseconds: 35) : Duration.zero,
+                          childAnimationBuilder: (widget) => useListAnimations ? ScaleAnimation(scale: 0.92, curve: Curves.easeOutCubic, child: SlideAnimation(verticalOffset: 24.0, curve: Curves.easeOutCubic, child: FadeInAnimation(child: widget))) : widget,
                           children: [
                             _buildFilterTabs(isDarkMode, cardColor, textColor, provider),
                             const SizedBox(height: 20),
@@ -214,15 +215,20 @@ class _StatisticsScreenState extends State<StatisticsScreen> with AutomaticKeepA
   Widget _buildTabItem(String title, int index, ItemProvider provider) {
     bool isSelected = _selectedFilterIndex == index;
     return Expanded(
-      child: GestureDetector(
-        onTap: () => setState(() {
-          _selectedFilterIndex = index;
-          _activeSpotIndex = null;
-        }),
-        child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          decoration: BoxDecoration(color: isSelected ? Theme.of(context).primaryColor : Colors.transparent, borderRadius: BorderRadius.circular(16)),
-          child: Text(title, textAlign: TextAlign.center, style: TextStyle(color: isSelected ? Colors.white : Colors.grey, fontWeight: isSelected ? FontWeight.bold : FontWeight.w500)),
+      child: ElasticPress(
+        pressedScale: 0.95,
+        child: GestureDetector(
+          onTap: () => setState(() {
+            _selectedFilterIndex = index;
+            _activeSpotIndex = null;
+          }),
+          child: AnimatedContainer(
+            duration: DesignMotion.fast,
+            curve: Curves.easeOutCubic,
+            padding: const EdgeInsets.symmetric(vertical: 11),
+            decoration: BoxDecoration(color: isSelected ? Theme.of(context).primaryColor : Colors.transparent, borderRadius: BorderRadius.circular(16)),
+            child: Text(title, textAlign: TextAlign.center, style: TextStyle(color: isSelected ? Colors.white : Colors.grey, fontWeight: isSelected ? FontWeight.bold : FontWeight.w500)),
+          ),
         ),
       ),
     );
@@ -304,8 +310,8 @@ class _StatisticsScreenState extends State<StatisticsScreen> with AutomaticKeepA
               child: TweenAnimationBuilder<double>(
                 key: ValueKey('chart_anim_${months.length}_$_selectedFilterIndex'),
                 tween: Tween<double>(begin: 0.0, end: 1.0),
-                duration: useAnimations ? const Duration(milliseconds: 1500) : Duration.zero,
-                curve: Curves.easeOutQuart,
+                duration: useAnimations ? DesignMotion.maxThreshold : Duration.zero,
+                curve: Curves.easeOutCubic,
                 builder: (context, animValue, child) {
                   final Color barColor = Theme.of(context).primaryColor;
                   return LineChart(
@@ -501,7 +507,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> with AutomaticKeepA
 
   Widget _buildMonthsList(List<String> months, Color cardColor, Color textColor, Map<String, Map<String, double>> data, bool useAnimations) {
     return AnimationLimiter(child: Column(children: AnimationConfiguration.toStaggeredList(
-      duration: useAnimations ? const Duration(milliseconds: 600) : Duration.zero, delay: useAnimations ? const Duration(milliseconds: 50) : Duration.zero,
+      duration: useAnimations ? const Duration(milliseconds: 300) : Duration.zero, delay: useAnimations ? const Duration(milliseconds: 30) : Duration.zero,
       childAnimationBuilder: (w) => useAnimations ? SlideAnimation(verticalOffset: 20.0, child: FadeInAnimation(child: w)) : w,
       children: months.map((m) {
         final b = data[m]?['budget'] ?? 0.0; final t = data[m]?['total'] ?? 0.0; final bal = b - t;
@@ -628,10 +634,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> with AutomaticKeepA
   }
 
   void _showGeneralAnimatedDialog(BuildContext context, Widget dialog) {
-    showGeneralDialog(context: context, barrierDismissible: true, barrierLabel: '', transitionDuration: const Duration(milliseconds: 300), pageBuilder: (context, anim1, anim2) => dialog, transitionBuilder: (context, anim1, anim2, child) {
-      final curve = Curves.easeOutBack.transform(anim1.value);
-      return Transform.scale(scale: curve, child: Opacity(opacity: anim1.value, child: child));
-    });
+    showDimmedModalDialog<void>(context, dialog);
   }
 
   void _showMonthDetail(String month, double budget, double total) {
@@ -643,14 +646,14 @@ class _StatisticsScreenState extends State<StatisticsScreen> with AutomaticKeepA
     final Color buttonBg = Theme.of(context).primaryColor;
     final Color buttonFg = buttonBg.computeLuminance() > 0.5 ? Colors.black : Colors.white;
 
-    showModalBottomSheet(
+    showDimmedBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Theme.of(context).cardColor,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
-      ),
       builder: (context) => Container(
+        decoration: BoxDecoration(
+          color: Theme.of(context).cardColor,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
+        ),
         padding: const EdgeInsets.fromLTRB(24, 12, 24, 32),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -803,55 +806,58 @@ class _StatisticsScreenState extends State<StatisticsScreen> with AutomaticKeepA
 
   Widget _buildBuyerProfileBanner(bool isDarkMode, Color cardColor, Color textColor) {
     final primaryColor = Theme.of(context).primaryColor;
-    return Material(
-      color: cardColor,
-      borderRadius: BorderRadius.circular(20),
-      elevation: 2,
-      shadowColor: Colors.black.withValues(alpha: 0.06),
-      child: InkWell(
+    return ElasticPress(
+      pressedScale: 0.97,
+      child: Material(
+        color: cardColor,
         borderRadius: BorderRadius.circular(20),
-        onTap: () => Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const BuyerProfileScreen()),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-          child: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: primaryColor.withValues(alpha: 0.12),
-                  shape: BoxShape.circle,
+        elevation: 2,
+        shadowColor: Colors.black.withValues(alpha: 0.06),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const BuyerProfileScreen()),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            child: Row(
+              children: [
+                FrostedIconBadge(
+                  icon: Icons.psychology_alt_rounded,
+                  color: primaryColor,
+                  size: 46,
+                  iconSize: 25,
+                  borderRadius: 15,
+                  blurSigma: 6,
                 ),
-                child: Icon(Icons.psychology_alt_rounded, color: primaryColor, size: 26),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Perfil de Comprador',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                        color: textColor,
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Perfil de Comprador',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                          color: textColor,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'Descubra seus hábitos de compra, arquétipo e economia.',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: isDarkMode ? Colors.white60 : Colors.grey[600],
+                      const SizedBox(height: 2),
+                      Text(
+                        'Descubra seus hábitos de compra, arquétipo e economia.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDarkMode ? Colors.white60 : Colors.grey[600],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              Icon(Icons.arrow_forward_ios_rounded, size: 15, color: primaryColor),
-            ],
+                Icon(Icons.arrow_forward_ios_rounded, size: 15, color: primaryColor),
+              ],
+            ),
           ),
         ),
       ),

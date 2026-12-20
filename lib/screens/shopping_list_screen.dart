@@ -42,6 +42,7 @@ import 'package:image_picker/image_picker.dart';
 import '../services/shelf_tag_parser.dart';
 import '../widgets/shelf_tag_selection_sheet.dart';
 import '../widgets/export_list_items_sheet.dart';
+import '../widgets/design_motion_widgets.dart';
 
 /// The main shopping list view for a specific month.
 /// 
@@ -814,55 +815,41 @@ class _ShoppingListScreenState extends State<ShoppingListScreen> with SingleTick
   }
 
   void _showAnimatedDialog(BuildContext context, Widget dialog) {
-    showGeneralDialog(
-      context: context,
-      barrierDismissible: true,
-      barrierLabel: '',
-      transitionDuration: const Duration(milliseconds: 300),
-      pageBuilder: (context, anim1, anim2) => dialog,
-      transitionBuilder: (context, anim1, anim2, child) {
-        final curve = Curves.easeOutBack.transform(anim1.value);
-        return Transform.scale(
-          scale: curve,
-          child: Opacity(
-            opacity: anim1.value,
-            child: child,
-          ),
-        );
-      },
-    );
+    showDimmedModalDialog<void>(context, dialog);
   }
 
   void _toggleFinalizeStatus(BuildContext context, ItemProvider provider) {
     final bool isFinalized = provider.isCurrentMonthFinalized;
     if (isFinalized) {
-      showDialog(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-          title: const Text('Reabrir Compra', style: TextStyle(fontWeight: FontWeight.bold)),
-          content: const Text('Deseja reabrir esta lista para edições? As alterações serão sincronizadas.'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancelar', style: TextStyle(color: Colors.grey)),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Theme.of(context).colorScheme.primary,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      showDimmedModalDialog<void>(
+        context,
+        Builder(
+          builder: (ctx) => AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+            title: const Text('Reabrir Compra', style: TextStyle(fontWeight: FontWeight.bold)),
+            content: const Text('Deseja reabrir esta lista para edições? As alterações serão sincronizadas.'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancelar', style: TextStyle(color: Colors.grey)),
               ),
-              onPressed: () {
-                provider.finalizeMonth(provider.currentMonth, finalize: false);
-                Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Compra reaberta com sucesso!'))
-                );
-              },
-              child: const Text('Reabrir'),
-            ),
-          ],
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Theme.of(context).colorScheme.primary,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                onPressed: () {
+                  provider.finalizeMonth(provider.currentMonth, finalize: false);
+                  Navigator.pop(ctx);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Compra reaberta com sucesso!'))
+                  );
+                },
+                child: const Text('Reabrir'),
+              ),
+            ],
+          ),
         ),
       );
     } else {
@@ -871,9 +858,10 @@ class _ShoppingListScreenState extends State<ShoppingListScreen> with SingleTick
       final int totalItems = provider.items.length;
       final int boughtItems = provider.items.where((it) => it.isBought).length;
 
-      showDialog(
-        context: context,
-        builder: (ctx) => AlertDialog(
+      showDimmedModalDialog<void>(
+        context,
+        Builder(
+          builder: (ctx) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
           title: const Text('Finalizar Compra', style: TextStyle(fontWeight: FontWeight.bold)),
           content: Column(
@@ -955,6 +943,7 @@ class _ShoppingListScreenState extends State<ShoppingListScreen> with SingleTick
               child: const Text('Finalizar'),
             ),
           ],
+        ),
         ),
       );
     }
@@ -1183,26 +1172,35 @@ class _ShoppingListScreenState extends State<ShoppingListScreen> with SingleTick
                                   } else if (value == 'finalize') {
                                     _toggleFinalizeStatus(context, itemProvider);
                                   } else if (value == 'purpose_caps') {
-                                    showDialog(
-                                      context: context,
-                                      builder: (_) => PurposeAndCapsDialog(provider: itemProvider),
+                                    showDimmedModalDialog<void>(
+                                      context,
+                                      PurposeAndCapsDialog(provider: itemProvider),
                                     );
                                   } else if (value == 'rateio') {
-                                    showDialog(
-                                      context: context,
-                                      builder: (_) => RateioDialog(
+                                    showDimmedModalDialog<void>(
+                                      context,
+                                      RateioDialog(
                                         totalSpent: itemProvider.totalCost,
                                         listTitle: itemProvider.currentMonth,
                                       ),
                                     );
                                   } else if (value == 'gps_market') {
-                                    showDialog(
-                                      context: context,
-                                      builder: (_) => SaveCurrentMarketDialog(provider: itemProvider),
+                                    showDimmedModalDialog<void>(
+                                      context,
+                                      SaveCurrentMarketDialog(provider: itemProvider),
                                     );
                                   }
                                 },
+                                // 9) LEI DE HICK: opções organizadas em grupos lógicos curtos
                                 itemBuilder: (context) => [
+                                  const PopupMenuItem<String>(
+                                    enabled: false,
+                                    height: 26,
+                                    child: Text(
+                                      'COMPRAS',
+                                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1.1, color: Colors.grey),
+                                    ),
+                                  ),
                                   PopupMenuItem(
                                     value: 'toggle_market_mode',
                                     child: ListTile(
@@ -1211,6 +1209,15 @@ class _ShoppingListScreenState extends State<ShoppingListScreen> with SingleTick
                                         color: _marketMode ? Colors.amber : null,
                                       ),
                                       title: Text(_marketMode ? 'Desativar Modo Mercado' : 'Ativar Modo Mercado'),
+                                      dense: true,
+                                      contentPadding: EdgeInsets.zero,
+                                    ),
+                                  ),
+                                  const PopupMenuItem(
+                                    value: 'verify_receipt',
+                                    child: ListTile(
+                                      leading: Icon(Icons.receipt_long_outlined, color: Colors.teal),
+                                      title: Text('Conferir Nota Fiscal'),
                                       dense: true,
                                       contentPadding: EdgeInsets.zero,
                                     ),
@@ -1225,6 +1232,14 @@ class _ShoppingListScreenState extends State<ShoppingListScreen> with SingleTick
                                     ),
                                   ),
                                   const PopupMenuDivider(),
+                                  const PopupMenuItem<String>(
+                                    enabled: false,
+                                    height: 26,
+                                    child: Text(
+                                      'LISTA E FERRAMENTAS',
+                                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 1.1, color: Colors.grey),
+                                    ),
+                                  ),
                                   const PopupMenuItem(
                                     value: 'import_from_other',
                                     child: ListTile(
@@ -1239,15 +1254,6 @@ class _ShoppingListScreenState extends State<ShoppingListScreen> with SingleTick
                                     child: ListTile(
                                       leading: Icon(Icons.nfc_rounded, color: Color(0xFF10B981)),
                                       title: Text('Compartilhar Lista (NFC / QR)'),
-                                      dense: true,
-                                      contentPadding: EdgeInsets.zero,
-                                    ),
-                                  ),
-                                  const PopupMenuItem(
-                                    value: 'verify_receipt',
-                                    child: ListTile(
-                                      leading: Icon(Icons.receipt_long_outlined, color: Colors.teal),
-                                      title: Text('Conferir Nota Fiscal'),
                                       dense: true,
                                       contentPadding: EdgeInsets.zero,
                                     ),
@@ -1400,6 +1406,9 @@ class _ShoppingListScreenState extends State<ShoppingListScreen> with SingleTick
                               ),
                             ),
 
+                          if (!itemProvider.isCurrentMonthFinalized && !_isSelectionMode)
+                            _buildFrequentItemsQuickBar(context, itemProvider),
+
                           if (itemProvider.items.isEmpty && showLoader)
                             const SliverFillRemaining(
                               child: ListSkeleton(),
@@ -1518,8 +1527,10 @@ class _ShoppingListScreenState extends State<ShoppingListScreen> with SingleTick
                 ),
                 Positioned(
                   bottom: 12 + bottomPadding, 
-                  child: FloatingActionButton(
-                    heroTag: 'scan_fab_wavy',
+                  child: ElasticPress(
+                    pressedScale: 0.91,
+                    child: FloatingActionButton(
+                      heroTag: 'scan_fab_wavy',
                     onPressed: showLoader || itemProvider.isCurrentMonthFinalized ? null : () async {
                   if (itemProvider.priceHistoryCache.isEmpty) {
                     itemProvider.loadFullPriceHistory();
@@ -1756,6 +1767,7 @@ class _ShoppingListScreenState extends State<ShoppingListScreen> with SingleTick
                 shape: const CircleBorder(),
                 child: const Icon(Icons.qr_code_scanner_rounded, color: Colors.white, size: 28),
               ),
+                  ),
             ),
           ],
         ),
@@ -1779,6 +1791,108 @@ if (_isMarketLocked)
 );
   }
 
+  /// 7) USO FREQUENTE + 5) MÁSCARA DE BORDA + 4) EFEITO ELÁSTICO:
+  /// Trilho horizontal com os itens mais recorrentes do histórico para adição em 1 toque.
+  Widget _buildFrequentItemsQuickBar(BuildContext context, ItemProvider itemProvider) {
+    final frequent = itemProvider.getFrequentProducts(limit: 8, excludeCurrentItems: true);
+    if (frequent.isEmpty) return const SliverToBoxAdapter(child: SizedBox.shrink());
+
+    final primary = Theme.of(context).primaryColor;
+    final cardColor = Theme.of(context).cardColor;
+
+    return SliverToBoxAdapter(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 0, 2),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.bolt_rounded, size: 14, color: primary),
+                const SizedBox(width: 4),
+                Text(
+                  'FREQUENTES (1 TOQUE)',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.9,
+                    color: Colors.grey[500],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            SizedBox(
+              height: 44,
+              child: MaskedEdgeScroll(
+                fadeFraction: 0.1,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  physics: const BouncingScrollPhysics(),
+                  padding: const EdgeInsets.only(right: 24),
+                  itemCount: frequent.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 8),
+                  itemBuilder: (ctx, i) {
+                    final entry = frequent[i];
+                    final name = entry['name'] as String;
+                    final cat = entry['category'] as String? ?? 'Outros';
+                    final emoji = ItemProvider.categoryEmojis[cat] ?? '📦';
+                    final lastPrice = (entry['lastPrice'] as num?)?.toDouble() ?? 0.0;
+
+                    return ElasticPress(
+                      pressedScale: 0.94,
+                      child: Material(
+                        color: cardColor,
+                        borderRadius: BorderRadius.circular(22),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(22),
+                          onTap: () {
+                            HapticFeedback.lightImpact();
+                            itemProvider.addItem(
+                              Item(
+                                name: name,
+                                quantity: 1,
+                                unitPrice: lastPrice,
+                                category: cat,
+                                barcode: entry['barcode'] as String?,
+                                supermarket: entry['supermarket'] as String?,
+                              ),
+                            );
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(22),
+                              border: Border.all(color: primary.withValues(alpha: 0.2)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(emoji, style: const TextStyle(fontSize: 14)),
+                                const SizedBox(width: 6),
+                                Text(
+                                  name,
+                                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                                ),
+                                const SizedBox(width: 4),
+                                Icon(Icons.add_circle_rounded, size: 15, color: primary),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildFooterButton(BuildContext context, {
     required IconData icon, 
     required String label, 
@@ -1787,24 +1901,30 @@ if (_isMarketLocked)
   }) {
     final foregroundColor = iconColor ?? Theme.of(context).colorScheme.onSurface;
 
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(icon, color: foregroundColor, size: 24),
-          const SizedBox(height: 2),
-          Text(
-            label, 
-            style: TextStyle(
-              color: foregroundColor, 
-              fontSize: 10, 
-              fontWeight: FontWeight.bold
-            )
+    return ElasticPress(
+      pressedScale: 0.94,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, color: foregroundColor, size: 24),
+              const SizedBox(height: 2),
+              Text(
+                label, 
+                style: TextStyle(
+                  color: foregroundColor, 
+                  fontSize: 10.5, 
+                  fontWeight: FontWeight.bold
+                )
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -1859,7 +1979,14 @@ if (_isMarketLocked)
                   ),
                   const SizedBox(width: 8),
                 ],
-                Text('$emoji ', style: const TextStyle(fontSize: 18)),
+                FrostedIconBadge(
+                  color: isAllSelected ? Theme.of(context).colorScheme.primary : Colors.grey,
+                  size: 32,
+                  borderRadius: 10,
+                  blurSigma: 5,
+                  child: Text(emoji, style: const TextStyle(fontSize: 16)),
+                ),
+                const SizedBox(width: 8),
                 Text(
                   category.toUpperCase(),
                   style: TextStyle(
@@ -1953,9 +2080,37 @@ if (_isMarketLocked)
         ? Theme.of(context).colorScheme.primary
         : (status == 'Caro' ? Theme.of(context).colorScheme.error : (badgeInfo['color'] as Color));
 
-    final tile = Material(
-      color: isSelected ? Theme.of(context).primaryColor.withValues(alpha: 0.15) : Colors.transparent,
-      child: InkWell(
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final primaryColor = Theme.of(context).primaryColor;
+
+    // 2) EXPANDIR O CARTÃO: quando tocado, o item se destaca em um cartão elevado suave
+    final tile = AnimatedContainer(
+      duration: DesignMotion.standard,
+      curve: Curves.easeOutCubic,
+      margin: isExpanded ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6) : EdgeInsets.zero,
+      decoration: BoxDecoration(
+        color: isSelected
+            ? primaryColor.withValues(alpha: 0.15)
+            : (isExpanded ? Theme.of(context).cardColor : Colors.transparent),
+        borderRadius: BorderRadius.circular(isExpanded ? 18 : 0),
+        border: isExpanded
+            ? Border.all(color: primaryColor.withValues(alpha: isDark ? 0.35 : 0.22), width: 1.2)
+            : null,
+        boxShadow: isExpanded
+            ? [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.08),
+                  blurRadius: 14,
+                  offset: const Offset(0, 4),
+                ),
+              ]
+            : null,
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(isExpanded ? 18 : 0),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
         onTap: () {
           if (_isSelectionMode) {
             _toggleItemSelection(item.index!);
@@ -1983,7 +2138,9 @@ if (_isMarketLocked)
               Container(
                 padding: EdgeInsets.symmetric(horizontal: 16, vertical: _marketMode ? 16 : 12),
                 decoration: BoxDecoration(
-                  border: Border(bottom: BorderSide(color: Colors.grey.withValues(alpha: 0.05)))
+                  border: isExpanded
+                      ? null
+                      : Border(bottom: BorderSide(color: Colors.grey.withValues(alpha: 0.05))),
                 ),
                 child: Row(
                   children: [
@@ -1996,17 +2153,22 @@ if (_isMarketLocked)
                         ),
                       )
                     else
-                      SizedBox(
-                        width: _marketMode ? 48 : 40,
-                        height: _marketMode ? 48 : 40,
-                        child: Checkbox(
-                          value: item.isBought,
-                          onChanged: itemProvider.isCurrentMonthFinalized ? null : (_) {
-                            Vibration.vibrate(duration: 40);
-                            itemProvider.toggleBought(item);
-                          },
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(_marketMode ? 8 : 6)),
-                          activeColor: Theme.of(context).colorScheme.primary,
+                      // 1) PULSAR PRA CONFIRMAR + 8) LEI DE FITTS (>= 44dp)
+                      PulseConfirmWidget(
+                        trigger: item.isBought,
+                        maxScale: 1.22,
+                        child: SizedBox(
+                          width: _marketMode ? 48 : 44,
+                          height: _marketMode ? 48 : 44,
+                          child: Checkbox(
+                            value: item.isBought,
+                            onChanged: itemProvider.isCurrentMonthFinalized ? null : (_) {
+                              Vibration.vibrate(duration: 40);
+                              itemProvider.toggleBought(item);
+                            },
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(_marketMode ? 8 : 6)),
+                            activeColor: Theme.of(context).colorScheme.primary,
+                          ),
                         ),
                       ),
                     const SizedBox(width: 8),
@@ -2072,146 +2234,158 @@ if (_isMarketLocked)
                   ],
                 ),
               ),
-              AnimatedSize(
-                duration: const Duration(milliseconds: 200),
-                curve: Curves.easeInOut,
-                child: isExpanded
-                    ? GestureDetector(
-                        onTap: () {}, // Prevents tapping on the panel from bubbling up to InkWell
-                        child: Container(
-                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+              // 5) REVELAR COM MÁSCARA + 8) LEI DE FITTS + 1) PULSAR PRA CONFIRMAR
+              MaskedReveal(
+                visible: isExpanded,
+                duration: DesignMotion.standard,
+                child: GestureDetector(
+                  onTap: () {}, // Prevents tapping on the panel from bubbling up to InkWell
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? Colors.white.withValues(alpha: 0.03)
+                          : primaryColor.withValues(alpha: 0.04),
+                    ),
+                    child: Row(
+                      children: [
+                        // Quantity Controls (Lei de Fitts >= 42dp)
+                        ElasticPress(
+                          pressedScale: 0.88,
+                          child: IconButton(
+                            icon: const Icon(Icons.remove_circle_outline, color: Colors.redAccent, size: 26),
+                            constraints: const BoxConstraints(minWidth: 42, minHeight: 42),
+                            padding: EdgeInsets.zero,
+                            onPressed: itemProvider.isCurrentMonthFinalized ? null : () {
+                              double step = item.isKg ? 0.5 : 1.0;
+                              double newVal = (item.quantity - step).clamp(0.0, 9999.0);
+                              _updateItemQty(item, itemProvider, newVal);
+                            },
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4.0),
+                          child: Text(
+                            Utils.formatNumber(item.quantity),
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                          ),
+                        ),
+                        ElasticPress(
+                          pressedScale: 0.88,
+                          child: IconButton(
+                            icon: const Icon(Icons.add_circle_outline, color: Colors.green, size: 26),
+                            constraints: const BoxConstraints(minWidth: 42, minHeight: 42),
+                            padding: EdgeInsets.zero,
+                            onPressed: itemProvider.isCurrentMonthFinalized ? null : () {
+                              double step = item.isKg ? 0.5 : 1.0;
+                              double newVal = (item.quantity + step).clamp(0.0, 9999.0);
+                              _updateItemQty(item, itemProvider, newVal);
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        // Kg/Un Toggle
+                        Container(
                           decoration: BoxDecoration(
-                            color: Theme.of(context).brightness == Brightness.dark
-                                ? Colors.white.withValues(alpha: 0.03)
-                                : Theme.of(context).primaryColor.withValues(alpha: 0.03),
-                            border: Border(bottom: BorderSide(color: Colors.grey.withValues(alpha: 0.08))),
+                            color: Colors.grey.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(10),
                           ),
                           child: Row(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              // Quantity Controls
-                              IconButton(
-                                icon: const Icon(Icons.remove_circle_outline, color: Colors.redAccent, size: 24),
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(),
-                                onPressed: itemProvider.isCurrentMonthFinalized ? null : () {
-                                  double step = item.isKg ? 0.5 : 1.0;
-                                  double newVal = (item.quantity - step).clamp(0.0, 9999.0);
-                                  _updateItemQty(item, itemProvider, newVal);
-                                },
-                              ),
-                              Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 8.0),
-                                child: Text(
-                                  Utils.formatNumber(item.quantity),
-                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                              GestureDetector(
+                                onTap: itemProvider.isCurrentMonthFinalized ? null : () => _updateItemUnit(item, itemProvider, false),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                                  decoration: BoxDecoration(
+                                    color: !item.isKg ? primaryColor.withValues(alpha: 0.2) : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text('Un', style: TextStyle(fontWeight: !item.isKg ? FontWeight.bold : FontWeight.normal, fontSize: 13)),
                                 ),
                               ),
-                              IconButton(
-                                icon: const Icon(Icons.add_circle_outline, color: Colors.green, size: 24),
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(),
-                                onPressed: itemProvider.isCurrentMonthFinalized ? null : () {
-                                  double step = item.isKg ? 0.5 : 1.0;
-                                  double newVal = (item.quantity + step).clamp(0.0, 9999.0);
-                                  _updateItemQty(item, itemProvider, newVal);
-                                },
-                              ),
-                              const SizedBox(width: 12),
-                              // Kg/Un Toggle
-                              Container(
-                                decoration: BoxDecoration(
-                                  color: Colors.grey.withValues(alpha: 0.1),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    GestureDetector(
-                                      onTap: itemProvider.isCurrentMonthFinalized ? null : () => _updateItemUnit(item, itemProvider, false),
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                        decoration: BoxDecoration(
-                                          color: !item.isKg ? Theme.of(context).primaryColor.withValues(alpha: 0.2) : Colors.transparent,
-                                          borderRadius: BorderRadius.circular(8),
-                                        ),
-                                        child: Text('Un', style: TextStyle(fontWeight: !item.isKg ? FontWeight.bold : FontWeight.normal, fontSize: 13)),
-                                      ),
-                                    ),
-                                    GestureDetector(
-                                      onTap: itemProvider.isCurrentMonthFinalized ? null : () => _updateItemUnit(item, itemProvider, true),
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                        decoration: BoxDecoration(
-                                          color: item.isKg ? Theme.of(context).primaryColor.withValues(alpha: 0.2) : Colors.transparent,
-                                          borderRadius: BorderRadius.circular(8),
-                                        ),
-                                        child: Text('Kg', style: TextStyle(fontWeight: item.isKg ? FontWeight.bold : FontWeight.normal, fontSize: 13)),
-                                      ),
-                                    ),
-                                  ],
+                              GestureDetector(
+                                onTap: itemProvider.isCurrentMonthFinalized ? null : () => _updateItemUnit(item, itemProvider, true),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                                  decoration: BoxDecoration(
+                                    color: item.isKg ? primaryColor.withValues(alpha: 0.2) : Colors.transparent,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text('Kg', style: TextStyle(fontWeight: item.isKg ? FontWeight.bold : FontWeight.normal, fontSize: 13)),
                                 ),
                               ),
-                              const SizedBox(width: 12),
-                              // Price Field
-                              Expanded(
-                                child: SizedBox(
-                                  height: 38,
-                                  child: TextField(
-                                    controller: _inlinePriceController,
-                                    keyboardType: TextInputType.number,
-                                    inputFormatters: [CurrencyInputFormatter()],
-                                    style: const TextStyle(fontSize: 14),
-                                    readOnly: itemProvider.isCurrentMonthFinalized,
-                                    decoration: InputDecoration(
-                                      prefixText: 'R\$ ',
-                                      contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                                      hintText: '0,00',
-                                      suffixIcon: itemProvider.isCurrentMonthFinalized ? null : IconButton(
-                                        icon: const Icon(Icons.check, size: 16, color: Colors.green),
-                                        padding: EdgeInsets.zero,
-                                        constraints: const BoxConstraints(),
-                                        onPressed: () {
-                                          final priceText = _inlinePriceController.text.trim();
-                                          final newPrice = Utils.parseCurrency(priceText);
-                                          final updatedItem = item.copyWith(unitPrice: newPrice);
-                                          itemProvider.updateItem(updatedItem);
-                                          FocusScope.of(context).unfocus();
-                                        },
-                                      ),
-                                    ),
-                                    onSubmitted: itemProvider.isCurrentMonthFinalized ? null : (_) {
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        // Price Field
+                        Expanded(
+                          child: SizedBox(
+                            height: 44,
+                            child: TextField(
+                              controller: _inlinePriceController,
+                              keyboardType: TextInputType.number,
+                              inputFormatters: [CurrencyInputFormatter()],
+                              style: const TextStyle(fontSize: 14),
+                              readOnly: itemProvider.isCurrentMonthFinalized,
+                              decoration: InputDecoration(
+                                prefixText: 'R\$ ',
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                                hintText: '0,00',
+                                suffixIcon: itemProvider.isCurrentMonthFinalized ? null : PulseConfirmWidget(
+                                  trigger: item.unitPrice,
+                                  maxScale: 1.25,
+                                  child: IconButton(
+                                    icon: const Icon(Icons.check_rounded, size: 18, color: Colors.green),
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
+                                    onPressed: () {
+                                      HapticFeedback.selectionClick();
                                       final priceText = _inlinePriceController.text.trim();
                                       final newPrice = Utils.parseCurrency(priceText);
                                       final updatedItem = item.copyWith(unitPrice: newPrice);
                                       itemProvider.updateItem(updatedItem);
+                                      FocusScope.of(context).unfocus();
                                     },
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              // Editar Tudo Button
-                              IconButton(
-                                icon: Icon(Icons.edit_note, color: itemProvider.isCurrentMonthFinalized ? Colors.grey : Theme.of(context).primaryColor, size: 24),
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(),
-                                onPressed: itemProvider.isCurrentMonthFinalized ? null : () {
-                                  // Save price first
-                                  final priceText = _inlinePriceController.text.trim();
-                                  final newPrice = Utils.parseCurrency(priceText);
-                                  final updatedItem = item.copyWith(unitPrice: newPrice);
-                                  _showEditDialog(context, updatedItem);
-                                },
-                                tooltip: 'Editar Tudo',
-                              )
-                            ],
+                              onSubmitted: itemProvider.isCurrentMonthFinalized ? null : (_) {
+                                final priceText = _inlinePriceController.text.trim();
+                                final newPrice = Utils.parseCurrency(priceText);
+                                final updatedItem = item.copyWith(unitPrice: newPrice);
+                                itemProvider.updateItem(updatedItem);
+                              },
+                            ),
                           ),
                         ),
-                      )
-                    : const SizedBox.shrink(),
+                        const SizedBox(width: 4),
+                        // Editar Tudo Button (Lei de Fitts >= 42dp)
+                        ElasticPress(
+                          pressedScale: 0.90,
+                          child: IconButton(
+                            icon: Icon(Icons.edit_note, color: itemProvider.isCurrentMonthFinalized ? Colors.grey : primaryColor, size: 26),
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(minWidth: 42, minHeight: 42),
+                            onPressed: itemProvider.isCurrentMonthFinalized ? null : () {
+                              final priceText = _inlinePriceController.text.trim();
+                              final newPrice = Utils.parseCurrency(priceText);
+                              final updatedItem = item.copyWith(unitPrice: newPrice);
+                              _showEditDialog(context, updatedItem);
+                            },
+                            tooltip: 'Editar Tudo',
+                          ),
+                        )
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ],
           ),
+        ),
         ),
       ),
     );
@@ -2359,10 +2533,9 @@ if (_isMarketLocked)
     final scrollController = ScrollController();
 
     if (context.mounted) {
-      showModalBottomSheet(
+      showDimmedBottomSheet<void>(
         context: context,
         isScrollControlled: true,
-        backgroundColor: Colors.transparent, 
         builder: (ctx) => Consumer<ItemProvider>(
           builder: (context, itemProvider, _) {
             final history = itemProvider.getPriceHistorySync(item.name, barcode: item.barcode, sorted: true);
@@ -2372,12 +2545,12 @@ if (_isMarketLocked)
 
             if (currentIndex != -1) {
               WidgetsBinding.instance.addPostFrameCallback((_) {
-                Future.delayed(const Duration(milliseconds: 300), () {
+                Future.delayed(const Duration(milliseconds: 220), () {
                   if (scrollController.hasClients) {
                     scrollController.animateTo(
                       currentIndex * 72.0, 
-                      duration: const Duration(seconds: 1),
-                      curve: Curves.easeInOutCubic,
+                      duration: DesignMotion.spring,
+                      curve: Curves.easeOutCubic,
                     );
                   }
                 });
@@ -2671,6 +2844,7 @@ if (_isMarketLocked)
     bool isLookingUpBarcode = lookupOnlineOnOpen && cleanScannedBarcode != null && initialName.isEmpty;
     bool onlineLookupStarted = false;
     bool filledFromBarcode = initialName.isNotEmpty && cleanScannedBarcode != null;
+    String? barcodeLookupFeedback;
 
     _showAnimatedDialog(
       context,
@@ -2686,6 +2860,7 @@ if (_isMarketLocked)
                 isLookingUpBarcode = false;
                 if (onlineInfo != null) {
                   filledFromBarcode = true;
+                  barcodeLookupFeedback = null;
                   if (nameController.text.trim().isEmpty) {
                     nameController.text = onlineInfo.name;
                     nameController.selection = TextSelection.collapsed(offset: onlineInfo.name.length);
@@ -2718,6 +2893,8 @@ if (_isMarketLocked)
                       }
                     }
                   }
+                } else {
+                  barcodeLookupFeedback = BarcodeLookupService.instance.lastLookupMessage;
                 }
               });
             });
@@ -2771,6 +2948,27 @@ if (_isMarketLocked)
                           Text(
                             'Preenchido via código de barras',
                             style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.teal),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ] else if (barcodeLookupFeedback != null) ...[
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: Colors.orange.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.info_outline_rounded, size: 15, color: Colors.orange),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              barcodeLookupFeedback!,
+                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.orange),
+                            ),
                           ),
                         ],
                       ),

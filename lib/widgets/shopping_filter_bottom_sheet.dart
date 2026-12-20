@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../providers/item_provider.dart';
+import 'design_motion_widgets.dart';
 
 enum SortOption { name, quantity, price, category }
 
@@ -38,21 +39,24 @@ class ShoppingFilterBottomSheet extends StatefulWidget {
     required ValueChanged<SortOption> onSortChanged,
     required ValueChanged<List<String>> onCategoriesChanged,
   }) {
-    return showModalBottomSheet(
+    return showDimmedBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      builder: (ctx) => ShoppingFilterBottomSheet(
-        isAscending: isAscending,
-        hideZeroQuantity: hideZeroQuantity,
-        currentSort: currentSort,
-        selectedCategories: selectedCategories,
-        onAscendingChanged: onAscendingChanged,
-        onHideZeroQuantityChanged: onHideZeroQuantityChanged,
-        onSortChanged: onSortChanged,
-        onCategoriesChanged: onCategoriesChanged,
+      builder: (ctx) => Container(
+        decoration: BoxDecoration(
+          color: Theme.of(ctx).cardColor,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        child: ShoppingFilterBottomSheet(
+          isAscending: isAscending,
+          hideZeroQuantity: hideZeroQuantity,
+          currentSort: currentSort,
+          selectedCategories: selectedCategories,
+          onAscendingChanged: onAscendingChanged,
+          onHideZeroQuantityChanged: onHideZeroQuantityChanged,
+          onSortChanged: onSortChanged,
+          onCategoriesChanged: onCategoriesChanged,
+        ),
       ),
     );
   }
@@ -84,6 +88,7 @@ class _ShoppingFilterBottomSheetState extends State<ShoppingFilterBottomSheet> {
     return Container(
       padding: const EdgeInsets.all(28),
       child: SingleChildScrollView(
+        physics: const BouncingScrollPhysics(),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,

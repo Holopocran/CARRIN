@@ -4853,6 +4853,109 @@ class ItemProvider with ChangeNotifier {
     await setWorkspace(workspace);
   }
 
+  /// 7) USO FREQUENTE: retorna os produtos comprados com maior recorrência no histórico
+  /// do usuário para adição em 1 toque (ordenados por frequência e última ocorrência).
+  List<Map<String, dynamic>> getFrequentProducts({
+    int limit = 10,
+    bool excludeCurrentItems = true,
+  }) {
+    final currentNames = excludeCurrentItems
+        ? _items.map((it) => Utils.normalize(it.name)).toSet()
+        : <String>{};
+
+    final Map<String, Map<String, dynamic>> aggregated = {};
+
+    void registerEntry({
+      required String name,
+      required String category,
+      double price = 0.0,
+      String? barcode,
+      String? supermarket,
+      String month = '',
+    }) {
+      final trimmed = name.trim();
+      if (trimmed.length < 2) return;
+      final norm = Utils.normalize(trimmed);
+      if (norm.isEmpty || currentNames.contains(norm)) return;
+
+      final existing = aggregated[norm];
+      if (existing == null) {
+        aggregated[norm] = {
+          'name': trimmed,
+          'category': category.isNotEmpty ? category : suggestCategoryForName(trimmed),
+          'lastPrice': price > 0 ? price : 0.0,
+          'barcode': Item.parseBarcode(barcode),
+          'supermarket': (supermarket != null && supermarket.trim().isNotEmpty) ? supermarket.trim() : null,
+          'count': 1,
+          'months': <String>{if (month.isNotEmpty) month},
+        };
+      } else {
+        final monthsSet = existing['months'] as Set<String>;
+        if (month.isEmpty || monthsSet.add(month)) {
+          existing['count'] = (existing['count'] as int) + 1;
+        }
+        if (price > 0) {
+          existing['lastPrice'] = price;
+        }
+        if (existing['barcode'] == null) {
+          existing['barcode'] = Item.parseBarcode(barcode);
+        }
+        if (existing['supermarket'] == null && supermarket != null && supermarket.trim().isNotEmpty) {
+          existing['supermarket'] = supermarket.trim();
+        }
+      }
+    }
+
+    for (final entries in _priceHistoryCache.values) {
+      for (final entry in entries) {
+        final name = (entry['name'] as String? ?? '').trim();
+        if (name.isEmpty) continue;
+        registerEntry(
+          name: name,
+          category: (entry['category'] as String?) ?? suggestCategoryForName(name),
+          price: (entry['price'] as num?)?.toDouble() ?? 0.0,
+          barcode: entry['barcode'] as String?,
+          supermarket: entry['supermarket'] as String?,
+          month: (entry['month'] as String?) ?? '',
+        );
+      }
+    }
+
+    for (final cacheEntry in _itemsCache.entries) {
+      final month = cacheEntry.key;
+      for (final it in cacheEntry.value) {
+        registerEntry(
+          name: it.name,
+          category: it.category,
+          price: it.unitPrice,
+          barcode: it.barcode,
+          supermarket: it.supermarket,
+          month: month,
+        );
+      }
+    }
+
+    final ranked = aggregated.values.map((m) {
+      return {
+        'name': m['name'],
+        'category': m['category'],
+        'lastPrice': m['lastPrice'],
+        'barcode': m['barcode'],
+        'supermarket': m['supermarket'],
+        'count': m['count'],
+      };
+    }).toList();
+
+    ranked.sort((a, b) {
+      final countCmp = (b['count'] as int).compareTo(a['count'] as int);
+      if (countCmp != 0) return countCmp;
+      return (a['name'] as String).toLowerCase().compareTo((b['name'] as String).toLowerCase());
+    });
+
+    if (ranked.length <= limit) return ranked;
+    return ranked.sublist(0, limit);
+  }
+
   @override
   void dispose() {
     _savePriceHistoryTimer?.cancel();

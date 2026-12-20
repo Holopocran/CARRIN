@@ -12,6 +12,7 @@ import '../models/community_price.dart';
 import '../services/community_price_service.dart';
 import '../services/location_service.dart';
 import '../services/utils.dart';
+import '../widgets/design_motion_widgets.dart';
 import '../services/default_supermarkets.dart';
 
 /// Estilos visuais de mapa disponíveis para escolha do usuário (estilo Google Maps)
@@ -1644,9 +1645,8 @@ class _MarketMapScreenState extends State<MarketMapScreen> with TickerProviderSt
     final cardColor = Theme.of(context).cardColor;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    showModalBottomSheet(
+    showDimmedBottomSheet<void>(
       context: context,
-      backgroundColor: Colors.transparent,
       isScrollControlled: true,
       builder: (ctx) {
         return StatefulBuilder(
@@ -2744,36 +2744,54 @@ class _MarketMapScreenState extends State<MarketMapScreen> with TickerProviderSt
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                FloatingActionButton.small(
-                  heroTag: 'fab_map_layers',
-                  backgroundColor: cardColor,
-                  foregroundColor: primary,
-                  tooltip: 'Tipo de Mapa (Google Padrão / Satélite / Relevo)',
-                  onPressed: _showMapStyleAndLayersSheet,
-                  child: const Icon(Icons.layers_rounded),
+                ElasticPress(
+                  pressedScale: 0.92,
+                  child: FloatingActionButton.small(
+                    heroTag: 'fab_map_layers',
+                    backgroundColor: cardColor,
+                    foregroundColor: primary,
+                    tooltip: 'Tipo de Mapa (Google Padrão / Satélite / Relevo)',
+                    onPressed: _showMapStyleAndLayersSheet,
+                    child: const Icon(Icons.layers_rounded),
+                  ),
                 ),
                 const SizedBox(height: 8),
-                FloatingActionButton.small(
-                  heroTag: 'fab_pick_on_map',
-                  backgroundColor: _pickOnMapMode ? Colors.deepPurple : cardColor,
-                  foregroundColor: _pickOnMapMode ? Colors.white : Colors.deepPurple,
-                  tooltip: 'Escolher ponto ou mercado tocando no mapa',
-                  onPressed: () {
-                    setState(() => _pickOnMapMode = !_pickOnMapMode);
-                  },
-                  child: const Icon(Icons.touch_app_rounded),
+                PulseConfirmWidget(
+                  trigger: _pickOnMapMode,
+                  maxScale: 1.18,
+                  child: ElasticPress(
+                    pressedScale: 0.92,
+                    child: FloatingActionButton.small(
+                      heroTag: 'fab_pick_on_map',
+                      backgroundColor: _pickOnMapMode ? Colors.deepPurple : cardColor,
+                      foregroundColor: _pickOnMapMode ? Colors.white : Colors.deepPurple,
+                      tooltip: 'Escolher ponto ou mercado tocando no mapa',
+                      onPressed: () {
+                        setState(() => _pickOnMapMode = !_pickOnMapMode);
+                      },
+                      child: const Icon(Icons.touch_app_rounded),
+                    ),
+                  ),
                 ),
                 const SizedBox(height: 8),
-                FloatingActionButton.small(
-                  heroTag: 'fab_fit_bounds',
-                  backgroundColor: cardColor,
-                  foregroundColor: primary,
-                  tooltip: 'Enquadrar mercados no mapa',
-                  onPressed: _fitAllMarkers,
-                  child: const Icon(Icons.zoom_out_map_rounded),
+                ElasticPress(
+                  pressedScale: 0.92,
+                  child: FloatingActionButton.small(
+                    heroTag: 'fab_fit_bounds',
+                    backgroundColor: cardColor,
+                    foregroundColor: primary,
+                    tooltip: 'Enquadrar mercados no mapa',
+                    onPressed: _fitAllMarkers,
+                    child: const Icon(Icons.zoom_out_map_rounded),
+                  ),
                 ),
                 const SizedBox(height: 10),
-                FloatingActionButton(
+                PulseConfirmWidget(
+                  trigger: _isFollowingUser,
+                  maxScale: 1.15,
+                  child: ElasticPress(
+                    pressedScale: 0.92,
+                    child: FloatingActionButton(
                   heroTag: 'fab_my_gps',
                   backgroundColor: _isFollowingUser ? Colors.blue.shade600 : cardColor,
                   foregroundColor: _isFollowingUser ? Colors.white : primary,
@@ -2782,6 +2800,8 @@ class _MarketMapScreenState extends State<MarketMapScreen> with TickerProviderSt
                   child: Icon(_isFollowingUser
                       ? Icons.navigation_rounded
                       : (_hasRealGps ? Icons.my_location_rounded : Icons.location_searching_rounded)),
+                    ),
+                  ),
                 ),
               ],
             ),

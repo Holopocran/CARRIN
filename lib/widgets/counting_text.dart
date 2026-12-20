@@ -15,7 +15,7 @@ class CountingText extends StatefulWidget {
     required this.style,
     this.prefix = 'R\$ ',
     this.suffix = '',
-    this.duration = const Duration(milliseconds: 600), // Aumentado de 300ms para 600ms
+    this.duration = const Duration(milliseconds: 320), // Limite de 400 ms (Limiar de Doherty)
     this.isInteger = false,
   });
 

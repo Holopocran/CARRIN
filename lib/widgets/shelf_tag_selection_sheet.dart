@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../services/shelf_tag_parser.dart';
 import '../services/utils.dart';
+import 'design_motion_widgets.dart';
 
 /// Modal para o usuário escolher entre Preço de Varejo e Preço de Atacado
 class ShelfTagSelectionSheet extends StatelessWidget {
@@ -18,10 +19,9 @@ class ShelfTagSelectionSheet extends StatelessWidget {
     required ShelfTagResult tagResult,
     required Function(ShelfTagPrice selectedPrice, String? productName, String? barcode) onPriceSelected,
   }) {
-    return showModalBottomSheet(
+    return showDimmedBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent,
       builder: (ctx) => ShelfTagSelectionSheet(
         tagResult: tagResult,
         onPriceSelected: onPriceSelected,
@@ -73,17 +73,12 @@ class ShelfTagSelectionSheet extends StatelessWidget {
           // Cabeçalho da Etiqueta
           Row(
             children: [
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF10B981).withValues(alpha: 0.15),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.sell_rounded,
-                  color: Color(0xFF10B981),
-                  size: 24,
-                ),
+              const FrostedIconBadge(
+                icon: Icons.sell_rounded,
+                color: Color(0xFF10B981),
+                size: 46,
+                iconSize: 24,
+                borderRadius: 16,
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -236,30 +231,31 @@ class ShelfTagSelectionSheet extends StatelessWidget {
         ? const Color(0xFF10B981).withValues(alpha: isDark ? 0.12 : 0.08)
         : (isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC));
 
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: bgColor,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: borderColor,
-            width: isHighlighted ? 2.0 : 1.2,
-          ),
-        ),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: badgeColor.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(icon, color: badgeColor, size: 26),
+    return ElasticPress(
+      pressedScale: 0.97,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: bgColor,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: borderColor,
+              width: isHighlighted ? 2.0 : 1.2,
             ),
-            const SizedBox(width: 14),
+          ),
+          child: Row(
+            children: [
+              FrostedIconBadge(
+                icon: icon,
+                color: badgeColor,
+                size: 48,
+                iconSize: 26,
+                borderRadius: 14,
+              ),
+              const SizedBox(width: 14),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -330,6 +326,7 @@ class ShelfTagSelectionSheet extends StatelessWidget {
               style: ElevatedButton.styleFrom(
                 backgroundColor: isHighlighted ? const Color(0xFF10B981) : Colors.blue.shade600,
                 foregroundColor: Colors.white,
+                minimumSize: const Size(84, 44),
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 elevation: 0,
@@ -341,6 +338,7 @@ class ShelfTagSelectionSheet extends StatelessWidget {
             ),
           ],
         ),
+      ),
       ),
     );
   }
