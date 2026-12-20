@@ -1,13 +1,13 @@
 ﻿{
-    "version":  "1.3.633",
-    "build_number":  633,
+    "version":  "1.3.635",
+    "build_number":  635,
     "release_date":  "2026-12-20",
-    "title":  "CARRIN v1.3.633",
+    "title":  "CARRIN v1.3.635",
     "release_notes":  [
                           "Correção das APIs de código de barras (multi-API paralela, UTF-8 e etiquetas de balança), câmera de etiquetas de gôndola sem travamento e leitura de NFC-e/SEFAZ + OCR espacial.",
                           "Aplicação dos 10 detalhes de design (pulso de confirmação, cartão expansível, ícones com desfoque, efeito elástico, revelação com máscara, modais com fundo escurecido, itens frequentes em 1 toque, Lei de Fitts, Lei de Hick e resposta abaixo de 400 ms)."
                       ],
-    "apk_url":  "https://github.com/Holopocran/CARRIN/releases/download/v1.3.633/carrin_v1.3.633.apk",
+    "apk_url":  "https://github.com/Holopocran/CARRIN/releases/download/v1.3.635/carrin_v1.3.635.apk",
     "size_bytes":  117287802,
     "is_active":  true,
     "force_update":  false

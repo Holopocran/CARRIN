@@ -92,15 +92,15 @@ void main() {
     test('update dismissal persists build number and version', () async {
       final updateService = AppUpdateService.instance;
       
-      expect(await updateService.isBuildDismissed(633, version: '1.3.633'), isFalse);
+      expect(await updateService.isBuildDismissed(635, version: '1.3.635'), isFalse);
 
-      await updateService.dismissBuild(633, version: '1.3.633');
+      await updateService.dismissBuild(635, version: '1.3.635');
 
-      expect(await updateService.isBuildDismissed(633, version: '1.3.633'), isTrue);
+      expect(await updateService.isBuildDismissed(635, version: '1.3.635'), isTrue);
       // Older or equal build numbers should also be considered dismissed
-      expect(await updateService.isBuildDismissed(632, version: '1.3.632'), isTrue);
+      expect(await updateService.isBuildDismissed(634, version: '1.3.634'), isTrue);
       // Newer build numbers should not be dismissed
-      expect(await updateService.isBuildDismissed(634, version: '1.3.634'), isFalse);
+      expect(await updateService.isBuildDismissed(636, version: '1.3.636'), isFalse);
     });
   });
 }
