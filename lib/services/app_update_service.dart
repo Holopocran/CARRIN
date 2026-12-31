@@ -78,8 +78,8 @@ class AppUpdateService {
   AppUpdateService._();
   static final AppUpdateService instance = AppUpdateService._();
 
-  static String currentAppVersion = '1.3.635';
-  static int currentBuildNumber = 635;
+  static String currentAppVersion = '1.3.636';
+  static int currentBuildNumber = 636;
 
   /// Inicializa dinamicamente as informações reais do pacote instalado no Android
   static Future<void> initPackageInfo() async {
@@ -106,56 +106,78 @@ class AppUpdateService {
   /// Armazena o último motivo de falha na consulta (ex: 404 por repo privado ou falha de conexão)
   String? lastFetchError;
 
+  /// Decodifica bytes UTF-8 de `version.json`, removendo BOM (`\uFEFF`) se presente.
+  @visibleForTesting
+  static Map<String, dynamic>? decodeVersionJsonBytes(List<int> bodyBytes) {
+    var text = utf8.decode(bodyBytes, allowMalformed: true).trim();
+    if (text.startsWith('\uFEFF')) {
+      text = text.substring(1).trimLeft();
+    }
+    if (text.isEmpty) return null;
+    final decoded = jsonDecode(text);
+    if (decoded is Map<String, dynamic>) {
+      return decoded;
+    }
+    return null;
+  }
+
   /// Consulta a versão mais recente disponível na nuvem
-  Future<AppUpdateInfo?> fetchLatestUpdateInfo() async {
+  Future<AppUpdateInfo?> fetchLatestUpdateInfo({
+    @visibleForTesting http.Client Function()? httpClientFactory,
+  }) async {
     lastFetchError = null;
     final prefs = await SharedPreferences.getInstance();
     final customUrl = prefs.getString(_prefCustomVersionUrlKey);
     final urlsToTry = [
       if (customUrl != null && customUrl.trim().isNotEmpty) customUrl.trim(),
-      r2VersionUrl,
       primaryVersionUrl,
+      r2VersionUrl,
       fallbackVersionUrl,
     ];
 
     int notFoundCount = 0;
     int connectionErrorCount = 0;
     AppUpdateInfo? bestInfo;
+    final client = (httpClientFactory ?? http.Client.new)();
 
-    for (final url in urlsToTry) {
-      try {
-        final separator = url.contains('?') ? '&' : '?';
-        final uri = Uri.parse('$url' + separator + '_cb=' + DateTime.now().millisecondsSinceEpoch.toString());
-        final response = await http.get(uri, headers: {'User-Agent': 'CARRIN-App/1.0'}).timeout(const Duration(seconds: 6));
-        if (response.statusCode == 200) {
-          final decoded = jsonDecode(utf8.decode(response.bodyBytes));
-          if (decoded is Map<String, dynamic>) {
-            final info = AppUpdateInfo.fromJson(decoded);
-            if (info.isActive) {
-              lastFetchError = null;
-              if (customUrl != null && url == customUrl.trim()) {
-                return info;
-              }
-              if (bestInfo == null ||
-                  info.buildNumber > bestInfo.buildNumber ||
-                  (info.buildNumber == bestInfo.buildNumber &&
-                      _isSemanticVersionGreater(info.version, bestInfo.version))) {
-                bestInfo = info;
-              }
-              // Se R2 e GitHub primário já foram consultados, não precisa consultar fallback jsDelivr
-              if (url == primaryVersionUrl && bestInfo != null) {
-                return bestInfo;
+    try {
+      for (final url in urlsToTry) {
+        try {
+          final separator = url.contains('?') ? '&' : '?';
+          final uri = Uri.parse('$url${separator}_cb=${DateTime.now().millisecondsSinceEpoch}');
+          final response = await client.get(uri, headers: {'User-Agent': 'CARRIN-App/1.0'}).timeout(const Duration(seconds: 6));
+          if (response.statusCode == 200) {
+            final decoded = decodeVersionJsonBytes(response.bodyBytes);
+            if (decoded != null) {
+              final info = AppUpdateInfo.fromJson(decoded);
+              if (info.isActive) {
+                lastFetchError = null;
+                if (customUrl != null && url == customUrl.trim()) {
+                  return info;
+                }
+                if (bestInfo == null ||
+                    info.buildNumber > bestInfo.buildNumber ||
+                    (info.buildNumber == bestInfo.buildNumber &&
+                        _isSemanticVersionGreater(info.version, bestInfo.version))) {
+                  bestInfo = info;
+                }
+                // Se GitHub primário e R2 já foram consultados e temos resposta válida, não precisa do jsDelivr
+                if (url == r2VersionUrl) {
+                  return bestInfo;
+                }
               }
             }
+          } else if (response.statusCode == 404) {
+            notFoundCount++;
+            debugPrint('Aviso: $url retornou HTTP 404 (arquivo não encontrado ou repositório privado)');
           }
-        } else if (response.statusCode == 404) {
-          notFoundCount++;
-          debugPrint('Aviso: $url retornou HTTP 404 (arquivo não encontrado ou repositório privado)');
+        } catch (e) {
+          connectionErrorCount++;
+          debugPrint('Erro ao consultar versão em $url: $e');
         }
-      } catch (e) {
-        connectionErrorCount++;
-        debugPrint('Erro ao consultar versão em $url: $e');
       }
+    } finally {
+      client.close();
     }
 
     if (bestInfo != null) {

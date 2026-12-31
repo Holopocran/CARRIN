@@ -1,4 +1,4 @@
-﻿param (
+param (
     [string]$tag = "v1.3.610",
     [string]$apkPath = "C:\dev\CARRIN\build\app\outputs\flutter-apk\carrin_v1.3.610.apk",
     [string]$releaseTitle = "CARRIN v1.3.610",
@@ -142,19 +142,26 @@ $defaultApkUrl = if ($hasR2Creds) {
     "https://github.com/$repo/releases/download/$tag/$assetName"
 }
 
+$notesArray = @($releaseNotes -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
+if ($notesArray.Count -eq 0) {
+    $notesArray = @($releaseNotes)
+}
+
 $vData = [ordered]@{
     version = $cleanVersion
     build_number = $buildNum
     release_date = (Get-Date).ToString("yyyy-MM-dd")
     title = $releaseTitle
-    release_notes = @($releaseNotes)
+    release_notes = $notesArray
     apk_url = $defaultApkUrl
     size_bytes = (Get-Item $apkPath).Length
     is_active = $true
     force_update = $false
 }
-$vData | ConvertTo-Json -Depth 4 | Set-Content -Path $localVersionJson -Encoding utf8
-Write-Output "Arquivo version.json atualizado automaticamente para v$cleanVersion (build $buildNum)."
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$jsonContent = $vData | ConvertTo-Json -Depth 4
+[System.IO.File]::WriteAllText($localVersionJson, $jsonContent, $utf8NoBom)
+Write-Output "Arquivo version.json atualizado automaticamente (UTF-8 sem BOM) para v$cleanVersion (build $buildNum)."
 
 Write-Output "`nFazendo upload para Cloudflare R2 (CDN Global sem egress)..."
 $r2Script = Join-Path $scriptDir "upload_to_r2.py"

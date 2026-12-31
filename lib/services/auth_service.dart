@@ -44,7 +44,11 @@ class AuthService extends ChangeNotifier {
         _authClient = GoogleAuthClient(account);
         debugPrint('✅ AuthService: Restaurado login silencioso para ${account.email}');
         final prefs = await SharedPreferences.getInstance();
-        await prefs.setString('active_user_email', account.email);
+        final savedEmail = prefs.getString('active_user_email');
+        // Respeita perfil offline selecionado explicitamente pelo usuário
+        if (savedEmail == null || savedEmail.trim().isEmpty || !savedEmail.contains('@offline')) {
+          await prefs.setString('active_user_email', account.email);
+        }
       }
     } catch (e) {
       debugPrint('Erro no signInSilently: $e');

@@ -19,6 +19,7 @@ void backgroundUpdateCallbackDispatcher() {
     WidgetsFlutterBinding.ensureInitialized();
     try {
       if (Platform.isAndroid) {
+        await AppUpdateService.initPackageInfo();
         final updateService = AppUpdateService.instance;
         final info = await updateService.checkForUpdate();
         if (info != null) {

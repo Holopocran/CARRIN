@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../services/app_update_service.dart';
@@ -117,7 +118,7 @@ class AppUpdateDialog extends StatefulWidget {
         releaseNotes: cleanFallbackNotes.isNotEmpty
             ? cleanFallbackNotes
             : ['Atualização com melhorias de estabilidade e novas funções.'],
-        apkUrl: 'https://pub-4bdefe4ec784476eae543ebde4bd2f20.r2.dev/carrin_v$cleanV.apk',
+        apkUrl: 'https://github.com/Holopocran/CARRIN/releases/download/v$cleanV/carrin_v$cleanV.apk',
       );
     }
 
@@ -135,19 +136,21 @@ class AppUpdateDialog extends StatefulWidget {
   State<AppUpdateDialog> createState() => _AppUpdateDialogState();
 }
 
-class _AppUpdateDialogState extends State<AppUpdateDialog> {
+class _AppUpdateDialogState extends State<AppUpdateDialog> with WidgetsBindingObserver {
   bool _isDownloading = false;
   double _progress = 0.0;
   int _receivedBytes = 0;
   int _totalBytes = 0;
   String? _errorMessage;
   bool _needsInstallPermission = false;
+  bool _awaitingInstallPermissionReturn = false;
   String? _downloadedFilePath;
   bool _isNotesExpanded = true;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _downloadedFilePath = widget.readyApkPath;
     if (_downloadedFilePath == null) {
       AppUpdateService.instance.getDownloadedApk(widget.updateInfo).then((file) {
@@ -157,6 +160,31 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
           });
         } else if (widget.autoStartDownload && mounted) {
           _startDownloadAndInstall();
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _awaitingInstallPermissionReturn) {
+      _awaitingInstallPermissionReturn = false;
+      AppUpdateService.instance.canRequestPackageInstalls().then((canInstall) {
+        if (!mounted) return;
+        if (canInstall) {
+          setState(() {
+            _needsInstallPermission = false;
+            _errorMessage = null;
+          });
+          if (_downloadedFilePath != null) {
+            _triggerInstall(_downloadedFilePath!);
+          }
         }
       });
     }
@@ -247,12 +275,34 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
     if (success && mounted) {
       Navigator.pop(context);
     } else if (!success && mounted) {
-      await AppUpdateService.instance.cleanOldDownloadedApks();
-      setState(() {
-        _isDownloading = false;
-        _downloadedFilePath = null;
-        _errorMessage = 'Não foi possível abrir o instalador do Android. O arquivo foi limpo do cache; tente baixar novamente.';
-      });
+      final canInstall = await AppUpdateService.instance.canRequestPackageInstalls();
+      if (!canInstall && mounted) {
+        setState(() {
+          _isDownloading = false;
+          _needsInstallPermission = true;
+        });
+        return;
+      }
+      final file = File(filePath);
+      final stillValid = await AppUpdateService.isApkFileValid(
+        file,
+        expectedBytes: widget.updateInfo.sizeBytes,
+      );
+      if (!stillValid) {
+        await AppUpdateService.instance.cleanOldDownloadedApks();
+        if (mounted) {
+          setState(() {
+            _isDownloading = false;
+            _downloadedFilePath = null;
+            _errorMessage = 'O arquivo baixado estava incompleto e foi limpo do cache; toque para baixar novamente.';
+          });
+        }
+      } else if (mounted) {
+        setState(() {
+          _isDownloading = false;
+          _errorMessage = 'Não foi possível abrir o instalador do Android. Verifique a permissão e toque em Instalar Agora.';
+        });
+      }
     }
   }
 
@@ -521,10 +571,8 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
                         const SizedBox(height: 8),
                         ElevatedButton.icon(
                           onPressed: () async {
+                            _awaitingInstallPermissionReturn = true;
                             await AppUpdateService.instance.openInstallPermissionSettings();
-                            if (_downloadedFilePath != null) {
-                              await _triggerInstall(_downloadedFilePath!);
-                            }
                           },
                           icon: const Icon(Icons.security, size: 15),
                           label: const Text('Autorizar no Android', style: TextStyle(fontSize: 12)),

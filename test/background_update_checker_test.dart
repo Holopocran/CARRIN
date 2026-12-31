@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -169,5 +170,38 @@ void main() {
       expect(find.text('Notas sempre visíveis ao clicar'), findsOneWidget);
       expect(find.text('Ocultar notas da versão'), findsOneWidget);
     });
+
+    test('decodeVersionJsonBytes handles UTF-8 BOM and fetchLatestUpdateInfo picks newest version', () async {
+      const jsonStr = '{"version":"1.3.636","build_number":636,"title":"CARRIN v1.3.636","release_notes":["Fix"],"apk_url":"https://example.com/app.apk","is_active":true}';
+      final withBom = <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(jsonStr)];
+
+      final decoded = AppUpdateService.decodeVersionJsonBytes(withBom);
+      expect(decoded, isNotNull);
+      expect(decoded!['version'], '1.3.636');
+      expect(decoded['build_number'], 636);
+
+      final info = await AppUpdateService.instance.fetchLatestUpdateInfo(
+        httpClientFactory: () => _VersionJsonMockClient(),
+      );
+      expect(info, isNotNull);
+      expect(info!.version, '1.3.636');
+      expect(info.buildNumber, 636);
+    });
   });
+}
+
+class _VersionJsonMockClient extends http.BaseClient {
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final url = request.url.toString();
+    final String body;
+    if (url.contains('r2.dev')) {
+      body = '{"version":"1.3.632","build_number":632,"title":"CARRIN v1.3.632","release_notes":["Old"],"apk_url":"https://r2.dev/old.apk","is_active":true}';
+    } else {
+      body = '{"version":"1.3.636","build_number":636,"title":"CARRIN v1.3.636","release_notes":["New"],"apk_url":"https://github.com/Holopocran/CARRIN/releases/download/v1.3.636/carrin_v1.3.636.apk","is_active":true}';
+    }
+    // Inclui BOM UTF-8 propositalmente para validar tolerância a BOM
+    final bytes = <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(body)];
+    return http.StreamedResponse(Stream<List<int>>.value(bytes), HttpStatus.ok);
+  }
 }

@@ -25,20 +25,26 @@ class DatabaseHelper {
   }
 
   static Database? _database;
+  static Future<void>? _closingFuture;
 
   static void changeUser(String? email) {
+    final String nextDatabaseName;
     if (email == null || email.trim().isEmpty) {
-      _currentDatabaseName = "carrin_database_guest.db";
+      nextDatabaseName = "carrin_database_guest.db";
     } else {
       final safeEmail = email.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '_');
-      _currentDatabaseName = "carrin_database_$safeEmail.db";
+      nextDatabaseName = "carrin_database_$safeEmail.db";
     }
+    if (nextDatabaseName == _currentDatabaseName) {
+      return;
+    }
+    _currentDatabaseName = nextDatabaseName;
     // Synchronously null _database first so the next access opens the correct DB.
-    // Then close the old reference in the background.
+    // Wait for the old close in _initDatabase before opening to avoid native SQLite races.
     final oldDb = _database;
     _database = null;
     if (oldDb != null) {
-      oldDb.close().catchError((_) {});
+      _closingFuture = oldDb.close().catchError((_) {});
     }
   }
 
@@ -98,6 +104,12 @@ class DatabaseHelper {
   }
 
   Future<Database> _initDatabase() async {
+    if (_closingFuture != null) {
+      try {
+        await _closingFuture!.timeout(const Duration(milliseconds: 500));
+      } catch (_) {}
+      _closingFuture = null;
+    }
     String path = join(await getDatabasesPath(), _currentDatabaseName);
     return await openDatabase(
       path,
@@ -381,7 +393,20 @@ class DatabaseHelper {
       if (existing.isNotEmpty) {
         final oldMonthData = Map<String, dynamic>.from(existing.first);
         oldMonthData['title'] = newTitle;
-        await txn.insert('months', oldMonthData, conflictAlgorithm: ConflictAlgorithm.replace);
+        final inserted = await txn.insert(
+          'months',
+          oldMonthData,
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+        if (inserted == 0) {
+          final updateData = Map<String, dynamic>.from(oldMonthData)..remove('title');
+          await txn.update(
+            'months',
+            updateData,
+            where: 'title = ?',
+            whereArgs: [newTitle],
+          );
+        }
         
         await txn.update(
           'items',
@@ -1562,11 +1587,25 @@ class DatabaseHelper {
 
       bool isDeleted(String title) => explicitlyDeleted.contains(title.trim().toLowerCase());
 
-      // 1. Remove abas fantasmas ('Página1', 'Sheet1') vazias e listas explicitamente deletadas
+      // 1. Remove abas fantasmas ('Página1', 'Sheet1') vazias e protege listas preenchidas
       final allMonths = await db.query('months');
+      bool deletedListChanged = false;
+      final mutableDeletedList = List<String>.from(deletedList);
       for (final m in allMonths) {
         final t = (m['title'] as String? ?? '').trim();
         if (isDeleted(t)) {
+          // Se a lista ainda existe no banco ativo COM ITENS (ex: foi renomeada ou restaurada),
+          // NUNCA apagar os itens do usuário — remove da lista de excluídos.
+          final liveCount = Sqflite.firstIntValue(
+                await db.rawQuery('SELECT COUNT(*) FROM items WHERE LOWER(TRIM(month_title)) = ?', [t.toLowerCase()]),
+              ) ??
+              0;
+          if (liveCount > 0) {
+            explicitlyDeleted.remove(t.toLowerCase());
+            mutableDeletedList.removeWhere((e) => e.trim().toLowerCase() == t.toLowerCase());
+            deletedListChanged = true;
+            continue;
+          }
           await db.delete('items', where: 'LOWER(TRIM(month_title)) = ?', whereArgs: [t.toLowerCase()]);
           await db.delete('deleted_items', where: 'LOWER(TRIM(month_title)) = ?', whereArgs: [t.toLowerCase()]);
           await db.delete('months', where: 'LOWER(TRIM(title)) = ?', whereArgs: [t.toLowerCase()]);
@@ -1581,6 +1620,9 @@ class DatabaseHelper {
             await db.delete('months', where: 'title = ?', whereArgs: [t]);
           }
         }
+      }
+      if (deletedListChanged) {
+        await prefs.setStringList('explicitly_deleted_months', mutableDeletedList);
       }
 
       // Purga também quaisquer itens órfãos pertencentes a listas explicitamente deletadas

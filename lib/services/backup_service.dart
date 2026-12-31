@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'database_helper.dart';
 
 /// Service responsible for managing database backups and restores.
@@ -71,6 +72,12 @@ class BackupService {
 
       // Copy selected backup over the current active database path
       await selectedFile.copy(dbPath);
+
+      // Limpa tombstones globais de meses excluídos para não apagar listas restauradas do backup
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove('explicitly_deleted_months');
+      } catch (_) {}
 
       debugPrint('🔍 Backup restaurado com sucesso para o banco de dados atual.');
       return true;

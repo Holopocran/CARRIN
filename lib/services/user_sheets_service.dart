@@ -71,10 +71,11 @@ class UserSheetsService {
     _currentSheetTitle = title;
   }
 
+  String _escapeSheetTitle(String title) => title.replaceAll("'", "''");
+
   Future<void> init({String? title}) async {
     if (title != null) _currentSheetTitle = title;
-    _spreadsheetId = null; // Reavalia para o mês/lista atual
-    await _ensureSpreadsheetExists();
+    await _resolveSpreadsheetId(forMonth: _currentSheetTitle, forceRefresh: true);
   }
 
   /// Extracts a Google Spreadsheet ID from either a full URL or a raw ID string.
@@ -290,21 +291,28 @@ class UserSheetsService {
         lower == 'sheet 1';
   }
 
-  Future<void> _ensureSpreadsheetExists() async {
-    if (_spreadsheetId != null) return;
+  Future<String> _resolveSpreadsheetId({String? forMonth, bool forceRefresh = false}) async {
+    final targetMonth = forMonth ?? _currentSheetTitle;
 
     // 0. Prioriza planilha compartilhada dedicada para esta lista específica
-    final monthSpecificId = await getSpreadsheetIdForMonth(_currentSheetTitle);
+    final monthSpecificId = await getSpreadsheetIdForMonth(targetMonth);
     if (monthSpecificId != null && monthSpecificId.trim().isNotEmpty) {
-      _spreadsheetId = monthSpecificId.trim();
-      return;
+      final cleanId = monthSpecificId.trim();
+      if (forMonth == null || forMonth == _currentSheetTitle) {
+        _spreadsheetId = cleanId;
+      }
+      return cleanId;
+    }
+
+    if (!forceRefresh && _spreadsheetId != null && _spreadsheetId!.isNotEmpty) {
+      return _spreadsheetId!;
     }
 
     // 1. Prioriza planilha personalizada configurada pelo usuário
     final customId = await getCustomSpreadsheetId();
     if (customId != null && customId.trim().isNotEmpty) {
       _spreadsheetId = customId.trim();
-      return;
+      return _spreadsheetId!;
     }
 
     final driveApi = _driveApi;
@@ -318,6 +326,7 @@ class UserSheetsService {
     );
 
     final files = response.files ?? [];
+    String? resolvedId;
     if (files.isNotEmpty) {
       // Ordena priorizando correspondência exata com _spreadsheetName ou 'CARRIN_Lista_Compras'
       files.sort((a, b) {
@@ -327,7 +336,7 @@ class UserSheetsService {
       });
 
       if (files.length == 1) {
-        _spreadsheetId = files.first.id;
+        resolvedId = files.first.id;
       } else {
         // Se houver múltiplas planilhas (ex: uma vazia recém-criada e outra com as listas reais),
         // escolhe aquela que possui mais abas reais (além de Página1/Sheet1).
@@ -349,33 +358,43 @@ class UserSheetsService {
             }
           } catch (_) {}
         }
-        _spreadsheetId = bestId;
+        resolvedId = bestId;
       }
     } else {
       var file = drive.File()
         ..name = _spreadsheetName
         ..mimeType = 'application/vnd.google-apps.spreadsheet';
       final created = await driveApi.files.create(file);
-      _spreadsheetId = created.id;
+      resolvedId = created.id;
     }
+
+    if (resolvedId == null || resolvedId.isEmpty) {
+      throw Exception('Não foi possível resolver a planilha CARRIN no Google Drive');
+    }
+    _spreadsheetId = resolvedId;
+    return resolvedId;
+  }
+
+  Future<void> _ensureSpreadsheetExists() async {
+    await _resolveSpreadsheetId();
   }
 
   Future<Map<String, Map<String, double>>> getBatchSummaries(List<String> titles) async {
     final Map<String, Map<String, double>> summaries = {};
     if (titles.isEmpty) return summaries;
-    if (_spreadsheetId == null) await _ensureSpreadsheetExists();
+    final ssId = await _resolveSpreadsheetId();
     final api = _sheetsApi;
     if (api == null) return summaries;
 
     try {
       final List<String> ranges = [];
       for (final t in titles) {
-        final escaped = t.replaceAll("'", "''");
+        final escaped = _escapeSheetTitle(t);
         ranges.add("'$escaped'!A2:I2");
         ranges.add("'$escaped'!B7:I");
       }
 
-      final response = await api.spreadsheets.values.batchGet(_spreadsheetId!, ranges: ranges);
+      final response = await api.spreadsheets.values.batchGet(ssId, ranges: ranges);
       final valueRanges = response.valueRanges ?? [];
 
       for (int i = 0; i < titles.length; i++) {
@@ -492,12 +511,12 @@ class UserSheetsService {
   }
 
   Future<List<String>> getAvailableMonths() async {
-    if (_spreadsheetId == null) await _ensureSpreadsheetExists();
+    final ssId = await _resolveSpreadsheetId();
     final api = _sheetsApi;
     if (api == null) throw Exception('Sheets API indisponível');
 
     try {
-      final ss = await api.spreadsheets.get(_spreadsheetId!);
+      final ss = await api.spreadsheets.get(ssId);
       final list = ss.sheets?.map((s) => s.properties?.title ?? '').where((t) => t.isNotEmpty).toList() ?? [];
       return list.where((t) => !_isDummyTabName(t)).toList();
     } catch (e) {
@@ -506,29 +525,35 @@ class UserSheetsService {
     }
   }
 
-  Future<void> updateBudget(double newBudget) async {
-    if (_spreadsheetId == null) await _ensureSpreadsheetExists();
+  Future<void> updateBudget(double newBudget, {String? title}) async {
+    final targetTitle = title ?? _currentSheetTitle;
+    final escapedTitle = _escapeSheetTitle(targetTitle);
+    final ssId = await _resolveSpreadsheetId(forMonth: targetTitle);
     final api = _sheetsApi;
     if (api == null) throw StateError('Sheets API indisponível (aguardando autenticação)');
 
     try {
       final vr = sheets.ValueRange()..values = [[newBudget]];
       await api.spreadsheets.values.update(
-        vr, _spreadsheetId!, "'$_currentSheetTitle'!H2",
+        vr, ssId, "'$escapedTitle'!H2",
         valueInputOption: 'USER_ENTERED'
       );
-      _budget = newBudget;
+      if (targetTitle == _currentSheetTitle) {
+        _budget = newBudget;
+      }
     } catch (e) {
       if (e.toString().contains('Unable to parse range')) {
         try {
-          debugPrint('Aba "$_currentSheetTitle" não encontrada ao atualizar orçamento. Criando automaticamente...');
-          await createNewMonth(_currentSheetTitle, false);
+          debugPrint('Aba "$targetTitle" não encontrada ao atualizar orçamento. Criando automaticamente...');
+          await createNewMonth(targetTitle, false, updateCurrentTitle: false);
           final vr = sheets.ValueRange()..values = [[newBudget]];
           await api.spreadsheets.values.update(
-            vr, _spreadsheetId!, "'$_currentSheetTitle'!H2",
+            vr, ssId, "'$escapedTitle'!H2",
             valueInputOption: 'USER_ENTERED'
           );
-          _budget = newBudget;
+          if (targetTitle == _currentSheetTitle) {
+            _budget = newBudget;
+          }
           return;
         } catch (retryError) {
           debugPrint('Erro ao atualizar orçamento após auto-criação: $retryError');
@@ -540,11 +565,11 @@ class UserSheetsService {
   }
 
   Future<void> updateSummary(String title, double total, double balance, {int? totalItems, int? boughtItems, bool? isFinalized, double? budget}) async {
-    if (_spreadsheetId == null) await _ensureSpreadsheetExists();
+    final ssId = await _resolveSpreadsheetId(forMonth: title);
     final api = _sheetsApi;
     if (api == null) throw StateError('Sheets API indisponível (aguardando autenticação)');
 
-    final escapedTitle = title.replaceAll("'", "''");
+    final escapedTitle = _escapeSheetTitle(title);
     final formulas = [
       '=IFERROR(SUMIF(G7:G, TRUE, E7:E), 0)',
       '',
@@ -556,14 +581,14 @@ class UserSheetsService {
     try {
       final vr = sheets.ValueRange()..values = [formulas];
       await api.spreadsheets.values.update(
-        vr, _spreadsheetId!, "'$escapedTitle'!C2:G2",
+        vr, ssId, "'$escapedTitle'!C2:G2",
         valueInputOption: 'USER_ENTERED'
       );
 
       if (budget != null) {
         final vrBudget = sheets.ValueRange()..values = [[budget]];
         await api.spreadsheets.values.update(
-          vrBudget, _spreadsheetId!, "'$escapedTitle'!H2",
+          vrBudget, ssId, "'$escapedTitle'!H2",
           valueInputOption: 'USER_ENTERED'
         );
       }
@@ -571,7 +596,7 @@ class UserSheetsService {
       if (isFinalized != null) {
         final vrFinal = sheets.ValueRange()..values = [[isFinalized ? 'TRUE' : 'FALSE']];
         await api.spreadsheets.values.update(
-          vrFinal, _spreadsheetId!, "'$escapedTitle'!I2",
+          vrFinal, ssId, "'$escapedTitle'!I2",
           valueInputOption: 'USER_ENTERED'
         );
       }
@@ -579,16 +604,16 @@ class UserSheetsService {
       if (e.toString().contains('Unable to parse range')) {
         try {
           debugPrint('Aba "$title" não encontrada ao atualizar resumo. Criando automaticamente...');
-          await createNewMonth(title, false, initialBudget: budget);
+          await createNewMonth(title, false, initialBudget: budget, updateCurrentTitle: false);
           final vr = sheets.ValueRange()..values = [formulas];
           await api.spreadsheets.values.update(
-            vr, _spreadsheetId!, "'$escapedTitle'!C2:G2",
+            vr, ssId, "'$escapedTitle'!C2:G2",
             valueInputOption: 'USER_ENTERED'
           );
           if (isFinalized != null) {
             final vrFinal = sheets.ValueRange()..values = [[isFinalized ? 'TRUE' : 'FALSE']];
             await api.spreadsheets.values.update(
-              vrFinal, _spreadsheetId!, "'$escapedTitle'!I2",
+              vrFinal, ssId, "'$escapedTitle'!I2",
               valueInputOption: 'USER_ENTERED'
             );
           }
@@ -613,11 +638,11 @@ class UserSheetsService {
   }
 
   Future<void> overwriteAllItems(String monthTitle, List<Item> localItems) async {
-    if (_spreadsheetId == null) await _ensureSpreadsheetExists();
+    final ssId = await _resolveSpreadsheetId(forMonth: monthTitle);
     final api = _sheetsApi;
     if (api == null) throw StateError('Sheets API indisponível (aguardando autenticação)');
 
-    final escapedTitle = monthTitle.replaceAll("'", "''");
+    final escapedTitle = _escapeSheetTitle(monthTitle);
     final formulas = [
       '=IFERROR(SUMIF(G7:G, TRUE, E7:E), 0)',
       '',
@@ -628,14 +653,14 @@ class UserSheetsService {
 
     try {
       // Clear existing
-      await api.spreadsheets.values.clear(sheets.ClearValuesRequest(), _spreadsheetId!, "'$escapedTitle'!B7:I");
+      await api.spreadsheets.values.clear(sheets.ClearValuesRequest(), ssId, "'$escapedTitle'!B7:I");
 
       // Insert new
       if (localItems.isNotEmpty) {
         final List<List<dynamic>> matrix = localItems.map(_itemToSheetRow).toList();
         final vr = sheets.ValueRange()..values = matrix;
         await api.spreadsheets.values.update(
-          vr, _spreadsheetId!, "'$escapedTitle'!B7",
+          vr, ssId, "'$escapedTitle'!B7",
           valueInputOption: 'USER_ENTERED'
         );
       }
@@ -643,7 +668,7 @@ class UserSheetsService {
       // Also ensure row 2 summary formulas are present and working
       final vrSummary = sheets.ValueRange()..values = [formulas];
       await api.spreadsheets.values.update(
-        vrSummary, _spreadsheetId!, "'$escapedTitle'!C2:G2",
+        vrSummary, ssId, "'$escapedTitle'!C2:G2",
         valueInputOption: 'USER_ENTERED'
       );
     } catch (e) {
@@ -651,19 +676,19 @@ class UserSheetsService {
       if (err.contains('unable to parse range') || err.contains('not found') || err.contains('cannot find sheet')) {
         try {
           debugPrint('Aba "$monthTitle" não encontrada ao sobrescrever. Criando automaticamente...');
-          await createNewMonth(monthTitle, false);
-          await api.spreadsheets.values.clear(sheets.ClearValuesRequest(), _spreadsheetId!, "'$escapedTitle'!B7:I");
+          await createNewMonth(monthTitle, false, updateCurrentTitle: false);
+          await api.spreadsheets.values.clear(sheets.ClearValuesRequest(), ssId, "'$escapedTitle'!B7:I");
           if (localItems.isNotEmpty) {
             final List<List<dynamic>> matrix = localItems.map(_itemToSheetRow).toList();
             final vr = sheets.ValueRange()..values = matrix;
             await api.spreadsheets.values.update(
-              vr, _spreadsheetId!, "'$escapedTitle'!B7",
+              vr, ssId, "'$escapedTitle'!B7",
               valueInputOption: 'USER_ENTERED'
             );
           }
           final vrSummary = sheets.ValueRange()..values = [formulas];
           await api.spreadsheets.values.update(
-            vrSummary, _spreadsheetId!, "'$escapedTitle'!C2:G2",
+            vrSummary, ssId, "'$escapedTitle'!C2:G2",
             valueInputOption: 'USER_ENTERED'
           );
           return;
@@ -683,14 +708,16 @@ class UserSheetsService {
     String? sourceMonth,
     bool resetPrices = true,
     bool resetQuantities = false,
+    bool updateCurrentTitle = false,
   }) async {
-    if (_spreadsheetId == null) await _ensureSpreadsheetExists();
+    final ssId = await _resolveSpreadsheetId(forMonth: newTitle);
     final api = _sheetsApi;
     if (api == null) throw StateError('Sheets API indisponível (aguardando autenticação)');
+    final escapedNewTitle = _escapeSheetTitle(newTitle);
 
     try {
       // Verify if sheet already exists
-      final ss = await api.spreadsheets.get(_spreadsheetId!);
+      final ss = await api.spreadsheets.get(ssId);
       final exists = ss.sheets?.any((s) => s.properties?.title == newTitle) ?? false;
       
       if (!exists) {
@@ -700,7 +727,7 @@ class UserSheetsService {
             ..properties = (sheets.SheetProperties()..title = newTitle));
         await api.spreadsheets.batchUpdate(
           sheets.BatchUpdateSpreadsheetRequest()..requests = [addSheetReq],
-          _spreadsheetId!
+          ssId
         );
       }
 
@@ -716,7 +743,7 @@ class UserSheetsService {
         ];
       
       await api.spreadsheets.values.update(
-        vr, _spreadsheetId!, "'$newTitle'!A1",
+        vr, ssId, "'$escapedNewTitle'!A1",
         valueInputOption: 'USER_ENTERED'
       );
 
@@ -747,7 +774,7 @@ class UserSheetsService {
             if (templateItems.isNotEmpty) {
               final vrTemplate = sheets.ValueRange()..values = templateItems;
               await api.spreadsheets.values.update(
-                vrTemplate, _spreadsheetId!, "'$newTitle'!B7",
+                vrTemplate, ssId, "'$escapedNewTitle'!B7",
                 valueInputOption: 'USER_ENTERED'
               );
             }
@@ -758,9 +785,11 @@ class UserSheetsService {
         }
       }
       
-      _currentSheetTitle = newTitle;
-      _budget = initialBudget ?? 0.0;
-      _totalFromSheet = 0.0;
+      if (updateCurrentTitle) {
+        _currentSheetTitle = newTitle;
+        _budget = initialBudget ?? 0.0;
+        _totalFromSheet = 0.0;
+      }
     } catch (e) {
       debugPrint('Erro ao criar novo mês: $e');
       rethrow;
@@ -777,12 +806,13 @@ class UserSheetsService {
 
   Future<List<Item>> getItems({String? title}) async {
     final targetTitle = title ?? _currentSheetTitle;
-    if (_spreadsheetId == null) await _ensureSpreadsheetExists();
+    final escapedTitle = _escapeSheetTitle(targetTitle);
+    final ssId = await _resolveSpreadsheetId(forMonth: targetTitle);
     final api = _sheetsApi;
     if (api == null) return [];
 
     try {
-      final response = await api.spreadsheets.values.get(_spreadsheetId!, "'$targetTitle'!B2:I");
+      final response = await api.spreadsheets.values.get(ssId, "'$escapedTitle'!B2:I");
       final allValues = response.values ?? [];
 
       if (allValues.isNotEmpty) {
@@ -826,8 +856,8 @@ class UserSheetsService {
       if (e.toString().contains('Unable to parse range')) {
         try {
           debugPrint('Aba "$targetTitle" não encontrada ao carregar itens. Criando automaticamente...');
-          await createNewMonth(targetTitle, false);
-          final response = await api.spreadsheets.values.get(_spreadsheetId!, "'$targetTitle'!B2:I");
+          await createNewMonth(targetTitle, false, updateCurrentTitle: false);
+          final response = await api.spreadsheets.values.get(ssId, "'$escapedTitle'!B2:I");
           final allValues = response.values ?? [];
 
           if (allValues.isNotEmpty) {
@@ -861,14 +891,15 @@ class UserSheetsService {
   }
 
   Future<void> addItem(Item item) async {
-    if (_spreadsheetId == null) await _ensureSpreadsheetExists();
+    final ssId = await _resolveSpreadsheetId(forMonth: _currentSheetTitle);
     final api = _sheetsApi;
     if (api == null) throw StateError('Sheets API indisponível (aguardando autenticação)');
+    final escapedTitle = _escapeSheetTitle(_currentSheetTitle);
 
     try {
       final vr = sheets.ValueRange()..values = [_itemToSheetRow(item)];
       await api.spreadsheets.values.append(
-        vr, _spreadsheetId!, "'$_currentSheetTitle'!B7",
+        vr, ssId, "'$escapedTitle'!B7",
         valueInputOption: 'USER_ENTERED'
       );
     } catch (e) {
@@ -878,15 +909,16 @@ class UserSheetsService {
   }
 
   Future<void> updateItem(Item item) async {
-    if (_spreadsheetId == null) await _ensureSpreadsheetExists();
+    final ssId = await _resolveSpreadsheetId(forMonth: _currentSheetTitle);
     final api = _sheetsApi;
     if (api == null) throw StateError('Sheets API indisponível (aguardando autenticação)');
     if (item.index == null) return;
+    final escapedTitle = _escapeSheetTitle(_currentSheetTitle);
 
     try {
       final vr = sheets.ValueRange()..values = [_itemToSheetRow(item)];
       await api.spreadsheets.values.update(
-        vr, _spreadsheetId!, "'$_currentSheetTitle'!B${item.index}:I${item.index}",
+        vr, ssId, "'$escapedTitle'!B${item.index}:I${item.index}",
         valueInputOption: 'USER_ENTERED'
       );
     } catch (e) {
@@ -896,13 +928,13 @@ class UserSheetsService {
   }
 
   Future<void> removeItem(int index) async {
-    if (_spreadsheetId == null) await _ensureSpreadsheetExists();
+    final ssId = await _resolveSpreadsheetId(forMonth: _currentSheetTitle);
     final api = _sheetsApi;
     if (api == null) throw StateError('Sheets API indisponível (aguardando autenticação)');
 
     try {
       // Sheets API delete row requires the sheet ID (number), not the name.
-      final ss = await api.spreadsheets.get(_spreadsheetId!);
+      final ss = await api.spreadsheets.get(ssId);
       // Use where(...).firstOrNull to avoid StateError if sheet is missing
       final sheetsList = ss.sheets?.where((s) => s.properties?.title == _currentSheetTitle).toList();
       final sheet = (sheetsList != null && sheetsList.isNotEmpty) ? sheetsList.first : null;
@@ -918,7 +950,7 @@ class UserSheetsService {
               ..endIndex = index));
         await api.spreadsheets.batchUpdate(
           sheets.BatchUpdateSpreadsheetRequest()..requests = [req],
-          _spreadsheetId!
+          ssId
         );
       }
     } catch (e) {
@@ -928,12 +960,12 @@ class UserSheetsService {
   }
 
   Future<void> deleteMonth(String title) async {
-    if (_spreadsheetId == null) await _ensureSpreadsheetExists();
+    final ssId = await _resolveSpreadsheetId(forMonth: title);
     final api = _sheetsApi;
     if (api == null) throw StateError('Sheets API indisponível (aguardando autenticação)');
 
     try {
-      final ss = await api.spreadsheets.get(_spreadsheetId!);
+      final ss = await api.spreadsheets.get(ssId);
       
       // Se houver apenas 1 aba ativa no Google Sheets, não podemos deletá-la diretamente
       // (a API do Sheets exige no mínimo 1 aba). Portanto, criamos a "Página 1" antes de excluir.
@@ -944,7 +976,7 @@ class UserSheetsService {
             ..properties = (sheets.SheetProperties()..title = 'Página 1'));
         await api.spreadsheets.batchUpdate(
           sheets.BatchUpdateSpreadsheetRequest()..requests = [addSheetReq],
-          _spreadsheetId!
+          ssId
         );
       }
 
@@ -957,7 +989,7 @@ class UserSheetsService {
           ..deleteSheet = (sheets.DeleteSheetRequest()..sheetId = sheetId);
         await api.spreadsheets.batchUpdate(
           sheets.BatchUpdateSpreadsheetRequest()..requests = [req],
-          _spreadsheetId!
+          ssId
         );
       }
     } catch (e) {
@@ -967,12 +999,12 @@ class UserSheetsService {
   }
 
   Future<void> renameMonth(String oldTitle, String newTitle) async {
-    if (_spreadsheetId == null) await _ensureSpreadsheetExists();
+    final ssId = await _resolveSpreadsheetId(forMonth: oldTitle);
     final api = _sheetsApi;
     if (api == null) throw StateError('Sheets API indisponível (aguardando autenticação)');
 
     try {
-      final ss = await api.spreadsheets.get(_spreadsheetId!);
+      final ss = await api.spreadsheets.get(ssId);
       // Use where(...).firstOrNull to avoid StateError
       final sheetsList = ss.sheets?.where((s) => s.properties?.title == oldTitle).toList();
       final sheet = (sheetsList != null && sheetsList.isNotEmpty) ? sheetsList.first : null;
@@ -985,7 +1017,7 @@ class UserSheetsService {
             ..fields = 'title');
         await api.spreadsheets.batchUpdate(
           sheets.BatchUpdateSpreadsheetRequest()..requests = [req],
-          _spreadsheetId!
+          ssId
         );
         if (_currentSheetTitle == oldTitle) _currentSheetTitle = newTitle;
       }
@@ -997,7 +1029,7 @@ class UserSheetsService {
 
   Future<Map<String, List<Map<String, dynamic>>>> getFullPriceHistory() async {
     final Map<String, List<Map<String, dynamic>>> history = {};
-    if (_spreadsheetId == null) await _ensureSpreadsheetExists();
+    final ssId = await _resolveSpreadsheetId();
     final api = _sheetsApi;
     if (api == null) return history;
 
@@ -1041,8 +1073,8 @@ class UserSheetsService {
 
       // 1. Tenta buscar todos os meses em lote (batchGet) em uma única requisição HTTP
       try {
-        final ranges = months.map((m) => "'${m.replaceAll("'", "''")}'!B7:I").toList();
-        final response = await api.spreadsheets.values.batchGet(_spreadsheetId!, ranges: ranges);
+        final ranges = months.map((m) => "'${_escapeSheetTitle(m)}'!B7:I").toList();
+        final response = await api.spreadsheets.values.batchGet(ssId, ranges: ranges);
         final valueRanges = response.valueRanges ?? [];
 
         for (int i = 0; i < months.length && i < valueRanges.length; i++) {
@@ -1059,7 +1091,7 @@ class UserSheetsService {
         // Fallback resiliente: busca abas individualmente caso batchGet falhe
         for (var month in months) {
           try {
-            final response = await api.spreadsheets.values.get(_spreadsheetId!, "'${month.replaceAll("'", "''")}'!B7:I");
+            final response = await api.spreadsheets.values.get(ssId, "'${_escapeSheetTitle(month)}'!B7:I");
             if (response.values != null) {
               for (var row in response.values!) {
                 addRowToHistory(row, month);

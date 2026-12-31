@@ -1,14 +1,14 @@
-﻿{
-    "version":  "1.3.635",
-    "build_number":  635,
-    "release_date":  "2026-12-20",
-    "title":  "CARRIN v1.3.635",
+{
+    "version":  "1.3.636",
+    "build_number":  636,
+    "release_date":  "2026-12-31",
+    "title":  "CARRIN v1.3.636",
     "release_notes":  [
-                          "Correção das APIs de código de barras (multi-API paralela, UTF-8 e etiquetas de balança), câmera de etiquetas de gôndola sem travamento e leitura de NFC-e/SEFAZ + OCR espacial.",
-                          "Aplicação dos 10 detalhes de design (pulso de confirmação, cartão expansível, ícones com desfoque, efeito elástico, revelação com máscara, modais com fundo escurecido, itens frequentes em 1 toque, Lei de Fitts, Lei de Hick e resposta abaixo de 400 ms)."
+                          "Correção crítica de persistência das listas: fila de sincronização concorrente protegida contra perda de edições, reconciliação não-destrutiva com Google Sheets, flush automático ao sair/pausar o app, salvamento de edição inline de preço e persistência do espaço Família e de listas renomeadas.",
+                          "Correção da atualização OTA: remoção do BOM UTF-8 no version.json (compatível com versões anteriores), leitor tolerante a BOM, priorização da versão mais nova entre fontes e fluxo de permissão do instalador Android sem apagar o APK baixado."
                       ],
-    "apk_url":  "https://github.com/Holopocran/CARRIN/releases/download/v1.3.635/carrin_v1.3.635.apk",
-    "size_bytes":  117287802,
+    "apk_url":  "https://github.com/Holopocran/CARRIN/releases/download/v1.3.636/carrin_v1.3.636.apk",
+    "size_bytes":  117386106,
     "is_active":  true,
     "force_update":  false
 }

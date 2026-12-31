@@ -123,10 +123,17 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    final itemProvider = Provider.of<ItemProvider>(context, listen: false);
     if (state == AppLifecycleState.resumed) {
       // Reativa/atualiza o monitor de compras ao voltar para o app
-      Provider.of<ItemProvider>(context, listen: false).refreshNotification();
+      itemProvider.refreshNotification();
+    } else if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      // Garante persistência imediata das listas, fila de sync e snapshot antes de ir para segundo plano
+      itemProvider.flushPendingPersistence();
     } else if (state == AppLifecycleState.detached) {
+      itemProvider.flushPendingPersistence();
       // Cancela apenas o monitor de compras, preservando notificações de atualização
       NotificationService().cancelProgress();
     }

@@ -239,6 +239,18 @@ class ItemProvider with ChangeNotifier {
     _safeNotify();
   }
 
+  Future<void> _loadWorkspacePreference() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedWs = prefs.getString('active_workspace_$_userPrefsPrefix');
+      if (savedWs == 'personal' || savedWs == 'family') {
+        _currentWorkspace = savedWs!;
+      } else {
+        _currentWorkspace = 'personal';
+      }
+    } catch (_) {}
+  }
+
   Future<void> _initProvider() async {
     final prefs = await SharedPreferences.getInstance();
     
@@ -258,6 +270,7 @@ class ItemProvider with ChangeNotifier {
     _service.setActiveUserEmail(_activeUserEmail);
     _customSpreadsheetId = await _service.getCustomSpreadsheetId();
     await _updateActiveUserMetadata();
+    await _loadWorkspacePreference();
 
     await _checkAndMigrateToSqlite();
     await _dbHelper.recoverAndConsolidateUserData();
@@ -280,7 +293,7 @@ class ItemProvider with ChangeNotifier {
         final target = findVigentMonth(_months) ?? _months.last;
         final initialItems = await _dbHelper.getItems(target);
         _items = initialItems;
-        _itemsCache[target] = initialItems;
+        _itemsCache[target] = List<Item>.from(initialItems);
         _service.setCurrentTitle(target);
         _isLoading = false;
         _safeNotify();
@@ -294,7 +307,7 @@ class ItemProvider with ChangeNotifier {
     await CommunityPriceService.instance.init();
     detectNearbySupermarket(notify: false);
 
-    // Se a sincronização estiver ativada, processa a fila de sync
+    // Se a sincronização estiver ativada, processa a fila de sync pendente ANTES de ler da nuvem
     if (isSyncEnabled && _syncQueue.isNotEmpty) {
       await processSyncQueue();
     }
@@ -302,9 +315,25 @@ class ItemProvider with ChangeNotifier {
     // Escuta mudanças na autenticação
     AuthService().addListener(_handleAuthChange);
     
-    // Dispara a carga de dados iniciais
-    if (AuthService().isSignedIn) {
-      await _handleAuthChange();
+    // Dispara a carga de dados iniciais sem apagar ou reabrir o mesmo banco em duplicidade
+    final googleUser = AuthService().currentUser;
+    if (AuthService().isSignedIn && googleUser != null) {
+      await _saveAccountToRecents(googleUser.email, googleUser.displayName ?? '', googleUser.photoUrl);
+      final bool isDifferentGoogleUser = !isActiveUserOffline &&
+          (_activeUserEmail == null ||
+              _activeUserEmail!.trim().toLowerCase() != googleUser.email.trim().toLowerCase());
+      if (isDifferentGoogleUser) {
+        await _handleAuthChange();
+      } else {
+        await _updateActiveUserMetadata();
+        if (_months.isNotEmpty) {
+          await loadMonthMetadata(_service.currentMonthTitle);
+          await startSyncListeningForMonth(_service.currentMonthTitle);
+        }
+        if (isSyncEnabled) {
+          _runBackgroundUserDataSync();
+        }
+      }
     } else {
       await _loadMonths();
       await _loadDashboardData();
@@ -355,7 +384,20 @@ class ItemProvider with ChangeNotifier {
     if (user != null) {
       // Salva o usuário atual na lista de contas recentes
       await _saveAccountToRecents(user.email, user.displayName ?? '', user.photoUrl);
-      
+
+      final bool sameActiveUser = _activeUserEmail != null &&
+          _activeUserEmail!.trim().toLowerCase() == user.email.trim().toLowerCase();
+
+      // Se já estamos usando esta mesma conta com dados locais carregados, não zera o estado em memória
+      if (sameActiveUser && _months.isNotEmpty) {
+        _service.setActiveUserEmail(_activeUserEmail);
+        await _updateActiveUserMetadata();
+        if (isSyncEnabled) {
+          _runBackgroundUserDataSync();
+        }
+        return;
+      }
+
       // Sempre que um usuário loga no Google, torna essa conta a ativa
       _activeUserEmail = user.email;
       await prefs.setString('active_user_email', _activeUserEmail!);
@@ -625,6 +667,7 @@ class ItemProvider with ChangeNotifier {
       };
 
       // Auto-recupera e consolida listas antes de ler do SQLite
+      await _loadWorkspacePreference();
       await _dbHelper.recoverAndConsolidateUserData();
       await _loadBarcodeCatalog();
       await _loadDirtyMonths();
@@ -668,15 +711,18 @@ class ItemProvider with ChangeNotifier {
 
   void _runBackgroundUserDataSync() async {
     try {
+      await _dbWriteChain;
       await _service.init();
-      await loadSyncQueue(force: true);
+      if (!_isSyncQueueLoaded) {
+        await loadSyncQueue();
+      }
       await purgeObsoleteSyncOperations();
       if (_syncQueue.isNotEmpty) {
         await processSyncQueue();
       }
       final hadNoMonths = _months.isEmpty;
       await _loadMonths();
-      if (_months.isNotEmpty && (hadNoMonths || _items.isEmpty)) {
+      if (_months.isNotEmpty && (hadNoMonths || !_months.contains(_service.currentMonthTitle))) {
         final target = findVigentMonth(_months) ?? _months.last;
         await _switchMonth(target);
       }
@@ -721,6 +767,8 @@ class ItemProvider with ChangeNotifier {
   /// List of pending offline sync operations.
   List<SyncOperation> _syncQueue = [];
   bool _isProcessingQueue = false;
+  String? _inFlightSyncOpId;
+  int _syncOpSeq = 0;
 
   List<SyncOperation> get syncQueue => _syncQueue;
   int get pendingSyncCount => _syncQueue.length;
@@ -811,11 +859,14 @@ class ItemProvider with ChangeNotifier {
   }
 
   Future<void> _saveSyncQueue() async {
-    try {
-      await _dbHelper.saveSyncQueue(_syncQueue);
-    } catch (e) {
-      debugPrint('Erro ao salvar fila de sync no SQLite: $e');
-    }
+    final snapshot = List<SyncOperation>.from(_syncQueue);
+    await _enqueueDbWrite(() async {
+      try {
+        await _dbHelper.saveSyncQueue(snapshot);
+      } catch (e) {
+        debugPrint('Erro ao salvar fila de sync no SQLite: $e');
+      }
+    });
   }
 
   void _enqueueOperation(String type, String month, Map<String, dynamic> payload) {
@@ -830,12 +881,17 @@ class ItemProvider with ChangeNotifier {
     }
 
     if (type == 'sync_items') {
-      _syncQueue.removeWhere((op) => op.type == 'sync_items' && op.month == month);
+      // Remove apenas operações pendentes que NÃO estão em execução no momento,
+      // evitando corromper o índice 0 enquanto processSyncQueue aguarda a rede.
+      _syncQueue.removeWhere(
+        (op) => op.type == 'sync_items' && op.month == month && op.id != _inFlightSyncOpId,
+      );
       _markMonthDirty(month);
     }
-    
+
+    final opId = '${DateTime.now().microsecondsSinceEpoch}_${++_syncOpSeq}';
     _syncQueue.add(SyncOperation(
-      id: DateTime.now().millisecondsSinceEpoch.toString(),
+      id: opId,
       type: type,
       month: month,
       payload: payload,
@@ -843,7 +899,7 @@ class ItemProvider with ChangeNotifier {
     _saveSyncQueue();
     _safeNotify();
     
-    if (isSyncEnabled) {
+    if (isSyncEnabled && !_isProcessingQueue) {
       processSyncQueue();
     }
   }
@@ -860,12 +916,13 @@ class ItemProvider with ChangeNotifier {
     try {
       while (_syncQueue.isNotEmpty) {
         final op = _syncQueue.first;
+        _inFlightSyncOpId = op.id;
         debugPrint('Processando operação de sync offline: ${op.type} para o mês ${op.month}');
         
         // Se a operação for delete_month, descarta imediatamente
         if (op.type == 'delete_month') {
           debugPrint('🧹 Descartando delete_month da fila: ${op.month}');
-          _syncQueue.removeAt(0);
+          _syncQueue.removeWhere((queued) => queued.id == op.id);
           await _saveSyncQueue();
           _safeNotify();
           continue;
@@ -883,7 +940,7 @@ class ItemProvider with ChangeNotifier {
         // Se o mês foi excluído localmente, descarta imediatamente qualquer operação pendente
         if (isMonthMissingLocally) {
           debugPrint('🧹 Descartando operação de sync para mês inexistente localmente: ${op.type} (${op.month})');
-          _syncQueue.removeAt(0);
+          _syncQueue.removeWhere((queued) => queued.id == op.id);
           await _saveSyncQueue();
           _safeNotify();
           continue;
@@ -892,19 +949,21 @@ class ItemProvider with ChangeNotifier {
         try {
           if (op.type == 'sync_items') {
             await _dbWriteChain;
-            final List<Item> items = _itemsCache[op.month] ?? await _dbHelper.getItems(op.month);
+            final int mutationVersionAtStart = _localMutationVersion[op.month] ?? 0;
+            final List<Item> items = List<Item>.from(
+              _itemsCache[op.month] ?? await _dbHelper.getItems(op.month),
+            );
             await _service.overwriteAllItems(op.month, items);
-            _clearMonthDirty(op.month);
+            final bool hasConcurrentEdit =
+                (_localMutationVersion[op.month] ?? 0) != mutationVersionAtStart ||
+                _syncQueue.any((queued) =>
+                    queued.id != op.id && queued.type == 'sync_items' && queued.month == op.month);
+            if (!hasConcurrentEdit) {
+              _clearMonthDirty(op.month);
+            }
           } else if (op.type == 'update_budget') {
             final double budgetValue = (op.payload['budget'] as num).toDouble();
-            final previousMonth = _service.currentMonthTitle;
-            if (previousMonth != op.month) {
-              await _service.switchMonth(op.month);
-            }
-            await _service.updateBudget(budgetValue);
-            if (previousMonth != op.month) {
-              await _service.switchMonth(previousMonth);
-            }
+            await _service.updateBudget(budgetValue, title: op.month);
           } else if (op.type == 'create_month') {
             final title = op.payload['title'] as String;
             final useTemplate = op.payload['useTemplate'] as bool;
@@ -919,17 +978,31 @@ class ItemProvider with ChangeNotifier {
               sourceMonth: sourceMonth,
               resetPrices: resetPrices,
               resetQuantities: resetQuantities,
+              updateCurrentTitle: false,
             );
+            // Garante que itens já preenchidos localmente para esta lista subam para a aba recém-criada
+            final bool hasQueuedSync = _syncQueue.any(
+              (queued) => queued.type == 'sync_items' && queued.month == title,
+            );
+            if (!hasQueuedSync) {
+              await _dbWriteChain;
+              final localItems = List<Item>.from(
+                _itemsCache[title] ?? await _dbHelper.getItems(title),
+              );
+              if (localItems.isNotEmpty) {
+                final int ver = _localMutationVersion[title] ?? 0;
+                await _service.overwriteAllItems(title, localItems);
+                if ((_localMutationVersion[title] ?? 0) == ver) {
+                  _clearMonthDirty(title);
+                }
+              }
+            }
           } else if (op.type == 'rename_month') {
             final oldTitle = op.payload['oldTitle'] as String;
             final newTitle = op.payload['newTitle'] as String;
             await _service.renameMonth(oldTitle, newTitle);
           } else if (op.type == 'finalize_month') {
             final isFinalized = op.payload['isFinalized'] as bool;
-            final previousMonth = _service.currentMonthTitle;
-            if (previousMonth != op.month) {
-              await _service.switchMonth(op.month);
-            }
             final summary = await _service.getSummaryOnly(op.month);
             await _service.updateSummary(
               op.month,
@@ -939,12 +1012,10 @@ class ItemProvider with ChangeNotifier {
               boughtItems: (summary['boughtItems'] ?? 0.0).toInt(),
               isFinalized: isFinalized,
             );
-            if (previousMonth != op.month) {
-              await _service.switchMonth(previousMonth);
-            }
           }
 
-          _syncQueue.removeAt(0);
+          // Remove EXATAMENTE a operação concluída (por ID), preservando novas operações concorrentes
+          _syncQueue.removeWhere((queued) => queued.id == op.id);
           await _saveSyncQueue();
           _safeNotify();
         } catch (e) {
@@ -952,21 +1023,10 @@ class ItemProvider with ChangeNotifier {
           final cleanErr = (errStr.contains('<!DOCTYPE html>') || errStr.toLowerCase().contains('<html'))
               ? 'FormatException: Resposta HTML inválida do Sheets API (portal captivo ou erro do servidor)'
               : errStr;
-          
-          final lowerErr = errStr.toLowerCase();
-          // Se for erro permanente de aba inexistente, intervalo inválido ou requisição inválida, descarta a operação
-          if (lowerErr.contains('not found') || 
-              lowerErr.contains('não encontrada') || 
-              lowerErr.contains('unable to parse range') || 
-              lowerErr.contains('invalid request')) {
-            debugPrint('Operação ${op.type} falhou com erro permanente no Sheets ($cleanErr). Descartando operação da fila.');
-            _syncQueue.removeAt(0);
-            await _saveSyncQueue();
-            _safeNotify();
-            continue;
-          }
 
-          debugPrint('Erro de conexão ao processar sync offline: $cleanErr. Pausando fila.');
+          // Nunca descarta silenciosamente sync_items/create_month/update_budget em caso de erro;
+          // preserva a fila e o estado local sujo para reintentar quando a nuvem responder.
+          debugPrint('Erro ao processar sync offline (${op.type} - ${op.month}): $cleanErr. Pausando fila.');
           _lastSyncError = cleanErr;
           break;
         }
@@ -975,6 +1035,7 @@ class ItemProvider with ChangeNotifier {
         _lastSyncError = null;
       }
     } finally {
+      _inFlightSyncOpId = null;
       _isProcessingQueue = false;
       _safeNotify();
     }
@@ -1034,6 +1095,8 @@ class ItemProvider with ChangeNotifier {
   final Map<String, Set<String>> _deletedItemKeysCache = {};
   final Set<String> _dirtyMonths = {};
   Future<void> _dbWriteChain = Future.value();
+  Timer? _backupSnapshotTimer;
+  bool _hasPendingPriceHistorySave = false;
 
   /// Fast memoization cache for item price badges
   final Map<String, Map<String, dynamic>> _badgeInfoCache = {};
@@ -1080,6 +1143,63 @@ class ItemProvider with ChangeNotifier {
       }
     });
     return completer.future;
+  }
+
+  void _scheduleLocalBackupSnapshot() {
+    _backupSnapshotTimer?.cancel();
+    _backupSnapshotTimer = Timer(const Duration(milliseconds: 400), () {
+      _enqueueDbWrite(() async {
+        try {
+          await _dbHelper.saveLocalBackupSnapshot();
+        } catch (e) {
+          debugPrint('Aviso ao salvar snapshot debounced: $e');
+        }
+      });
+    });
+  }
+
+  Future<void> _persistItemsLocal(String month, List<Item> items, {String contextLabel = 'itens'}) async {
+    final snapshot = List<Item>.from(items);
+    await _enqueueDbWrite(() async {
+      try {
+        await _dbHelper.saveItems(month, snapshot);
+      } catch (e) {
+        debugPrint('Erro ao salvar $contextLabel no SQLite: $e');
+      }
+    });
+    _scheduleLocalBackupSnapshot();
+  }
+
+  /// Força o flush imediato de todas as gravações locais pendentes (SQLite, fila de sync,
+  /// histórico de preços, dirty flags e snapshot de backup) ao pausar/sair do app.
+  Future<void> flushPendingPersistence() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_dirtyMonthsPrefsKey, _dirtyMonths.toList());
+      if (_hasPendingPriceHistorySave) {
+        _savePriceHistoryTimer?.cancel();
+        _hasPendingPriceHistorySave = false;
+        await prefs.setString(
+          'cache_price_history_v2_$_userPrefsPrefix',
+          jsonEncode(_priceHistoryCache),
+        );
+      }
+    } catch (e) {
+      debugPrint('Aviso ao fazer flush de preferências: $e');
+    }
+
+    _backupSnapshotTimer?.cancel();
+    _backupSnapshotTimer = null;
+
+    final queueSnapshot = List<SyncOperation>.from(_syncQueue);
+    await _enqueueDbWrite(() async {
+      try {
+        await _dbHelper.saveSyncQueue(queueSnapshot);
+      } catch (_) {}
+      try {
+        await _dbHelper.saveLocalBackupSnapshot();
+      } catch (_) {}
+    });
   }
 
   void _bumpLocalMutation(String month) {
@@ -1454,14 +1574,10 @@ class ItemProvider with ChangeNotifier {
     }
     if (changed) {
       final month = _service.currentMonthTitle;
-      _itemsCache[month] = List.from(_items);
+      final snapshot = List<Item>.from(_items);
+      _itemsCache[month] = snapshot;
       if (notify) _safeNotify();
-      _enqueueDbWrite(() async {
-        try {
-          await _dbHelper.saveItems(month, _items);
-          await _dbHelper.saveLocalBackupSnapshot();
-        } catch (_) {}
-      });
+      _persistItemsLocal(month, snapshot, contextLabel: 'códigos de barra preenchidos');
     }
   }
 
@@ -1497,19 +1613,45 @@ class ItemProvider with ChangeNotifier {
   }
 
   Future<void> importEssentials() async {
+    await initialization;
     if (_essentialItems.isEmpty) return;
+    final month = _service.currentMonthTitle;
+    if (isMonthFinalized(month)) return;
+
+    final existingNames = _items.map((it) => Utils.normalize(it.name)).toSet();
+    final addedItems = <Item>[];
+    int nextIndex = _items.isEmpty ? 7 : (_items.last.index ?? 6) + 1;
+
     for (var name in _essentialItems) {
-      if (!_items.any((it) => Utils.normalize(it.name) == Utils.normalize(name))) {
-        final newItem = Item(
-          name: name,
-          quantity: 0,
-          unitPrice: 0,
-          category: 'Mercearia',
-          isBought: false,
-        );
-        await addItem(newItem);
-      }
+      final norm = Utils.normalize(name);
+      if (norm.isEmpty || existingNames.contains(norm)) continue;
+      existingNames.add(norm);
+      final effectiveBc = findBarcodeForProductName(name);
+      final newItem = Item(
+        index: nextIndex++,
+        name: name,
+        quantity: 0,
+        unitPrice: 0,
+        category: suggestCategoryForName(name),
+        isBought: false,
+        barcode: effectiveBc,
+        supermarket: _selectedSupermarketFilter ?? _detectedSupermarket?['name'],
+      );
+      _items.add(newItem);
+      addedItems.add(newItem);
     }
+
+    if (addedItems.isEmpty) return;
+
+    _bumpLocalMutation(month);
+    _itemsCache[month] = List.from(_items);
+    _rememberBarcodesFromList(addedItems);
+    _updateLocalMetrics(checkBudget: false);
+    _safeNotify();
+
+    await _clearDeletedItems(month, addedItems);
+    await _persistItemsLocal(month, _items, contextLabel: 'itens essenciais importados');
+    _enqueueOperation('sync_items', month, {});
   }
 
   static const List<Map<String, dynamic>> barbecueTemplateItems = [
@@ -1528,22 +1670,49 @@ class ItemProvider with ChangeNotifier {
   ];
 
   Future<void> importTemplateItems(List<Map<String, dynamic>> templateList) async {
+    await initialization;
+    if (templateList.isEmpty) return;
+    final month = _service.currentMonthTitle;
+    if (isMonthFinalized(month)) return;
+
+    final existingNames = _items.map((it) => Utils.normalize(it.name)).toSet();
+    final addedItems = <Item>[];
+    int nextIndex = _items.isEmpty ? 7 : (_items.last.index ?? 6) + 1;
+
     for (var raw in templateList) {
       final name = raw['name'] as String;
+      final norm = Utils.normalize(name);
+      if (norm.isEmpty || existingNames.contains(norm)) continue;
+      existingNames.add(norm);
       final category = (raw['category'] as String?) ?? 'Açougue';
       final isKg = (raw['isKg'] as bool?) ?? false;
-      if (!_items.any((it) => Utils.normalize(it.name) == Utils.normalize(name))) {
-        final newItem = Item(
-          name: name,
-          quantity: 1,
-          unitPrice: 0,
-          category: category,
-          isKg: isKg,
-          isBought: false,
-        );
-        await addItem(newItem);
-      }
+      final effectiveBc = findBarcodeForProductName(name);
+      final newItem = Item(
+        index: nextIndex++,
+        name: name,
+        quantity: 1,
+        unitPrice: 0,
+        category: category,
+        isKg: isKg,
+        isBought: false,
+        barcode: effectiveBc,
+        supermarket: _selectedSupermarketFilter ?? _detectedSupermarket?['name'],
+      );
+      _items.add(newItem);
+      addedItems.add(newItem);
     }
+
+    if (addedItems.isEmpty) return;
+
+    _bumpLocalMutation(month);
+    _itemsCache[month] = List.from(_items);
+    _rememberBarcodesFromList(addedItems);
+    _updateLocalMetrics(checkBudget: false);
+    _safeNotify();
+
+    await _clearDeletedItems(month, addedItems);
+    await _persistItemsLocal(month, _items, contextLabel: 'itens de modelo importados');
+    _enqueueOperation('sync_items', month, {});
   }
 
   Future<void> importSharedItems(
@@ -1808,12 +1977,7 @@ class ItemProvider with ChangeNotifier {
       _itemsCache[month] = List.from(_items);
       _updateLocalMetrics(checkBudget: false);
       _safeNotify();
-      await _enqueueDbWrite(() async {
-        try {
-          await _dbHelper.saveItems(month, _items);
-          await _dbHelper.saveLocalBackupSnapshot();
-        } catch (_) {}
-      });
+      await _persistItemsLocal(month, _items, contextLabel: 'sincronização remota');
     }
   }
 
@@ -2028,8 +2192,8 @@ class ItemProvider with ChangeNotifier {
       await loadSyncQueue();
     }
 
-    if (_syncQueue.any((op) => op.month == target)) {
-      debugPrint('Sync de dashboard evitado para o mês $target: existem operações pendentes na fila.');
+    if (_syncQueue.any((op) => op.month == target) || _dirtyMonths.contains(target)) {
+      debugPrint('Sync de dashboard evitado para o mês $target: existem operações ou alterações locais pendentes.');
       return;
     }
 
@@ -2042,8 +2206,16 @@ class ItemProvider with ChangeNotifier {
     try {
       final summary = await _service.getSummaryOnly(target);
       
-      if (_syncQueue.any((op) => op.month == target)) {
+      if (_syncQueue.any((op) => op.month == target) || _dirtyMonths.contains(target)) {
         debugPrint('Sync de dashboard descartado para o mês $target: nova operação pendente na fila.');
+        return;
+      }
+
+      final existingLocal = _cachedSummary[target];
+      final localItemCount = (existingLocal?['totalItems'] ?? 0.0);
+      final cloudItemCount = (summary['totalItems'] ?? 0.0);
+      if (localItemCount > 0 && cloudItemCount <= 0) {
+        debugPrint('Sync de dashboard ignorado para $target: nuvem retornou 0 itens enquanto local possui $localItemCount.');
         return;
       }
 
@@ -2379,22 +2551,32 @@ class ItemProvider with ChangeNotifier {
     }
 
     final filteredCloud = freshItems.where((it) => !isTombstoned(it)).toList();
+    final activeLocal = localCachedItems.where((it) => !isTombstoned(it)).toList();
     final bool removedDeletedFromCloud = filteredCloud.length != freshItems.length;
     final bool isDirtyLocally = _dirtyMonths.contains(target);
 
-    if (filteredCloud.isEmpty && localCachedItems.isNotEmpty && (isDirtyLocally || !removedDeletedFromCloud)) {
-      if (isDirtyLocally || deletedKeys.isEmpty) {
-        debugPrint('Aba na nuvem está vazia para o mês $target, mas local possui ${localCachedItems.length} itens. Sincronizando itens locais para a nuvem.');
+    // NUNCA esvazia uma lista local preenchida se a aba na nuvem vier vazia
+    if (filteredCloud.isEmpty && activeLocal.isNotEmpty) {
+      debugPrint('Aba na nuvem está vazia para o mês $target, mas local possui ${activeLocal.length} itens. Preservando e reenviando para a nuvem.');
+      final reindexedLocal = [
+        for (int i = 0; i < activeLocal.length; i++) activeLocal[i].copyWith(index: i + 7),
+      ];
+      _rememberBarcodesFromList(reindexedLocal);
+      if (target == _service.currentMonthTitle) {
+        _items = List<Item>.from(reindexedLocal);
+        _itemsCache[target] = List<Item>.from(reindexedLocal);
         _lastItemsSync[target] = DateTime.now();
-        _updateLocalMetrics();
-        await _enqueueDbWrite(() => _dbHelper.saveLocalBackupSnapshot());
-        return (mergedItems: localCachedItems, pushedToCloud: true);
+      } else {
+        _itemsCache[target] = List<Item>.from(reindexedLocal);
       }
+      _updateLocalMetrics();
+      await _persistItemsLocal(target, reindexedLocal, contextLabel: 'itens preservados');
+      return (mergedItems: reindexedLocal, pushedToCloud: true);
     }
 
     final Map<String, Item> localByName = {};
     final Map<String, Item> localByBarcode = {};
-    for (final loc in localCachedItems) {
+    for (final loc in activeLocal) {
       localByName[Utils.normalize(loc.name)] = loc;
       final bc = Item.parseBarcode(loc.barcode);
       if (bc != null && bc.isNotEmpty) {
@@ -2402,8 +2584,8 @@ class ItemProvider with ChangeNotifier {
       }
     }
 
-    // Preserva alterações locais (status comprado, preço, qtd, código de barras e mercado) quando houver edição pendente,
-    // além de sempre preservar códigos de barra locais caso o Sheets retorne vazio/formatado.
+    // Preserva alterações locais (status comprado, preço, qtd, código de barras e mercado) quando houver edição pendente
+    // ou quando o estado local estiver preenchido e a nuvem ainda estiver zerada/desatualizada.
     bool needsCloudPush = removedDeletedFromCloud;
     List<Item> mergedItems = filteredCloud.map((cloudItem) {
       final cloudBc = Item.parseBarcode(cloudItem.barcode);
@@ -2416,7 +2598,12 @@ class ItemProvider with ChangeNotifier {
           ? cloudItem.supermarket
           : localMatch?.supermarket;
 
-      if (isDirtyLocally && localMatch != null) {
+      final bool localHasUnpushedFill = localMatch != null &&
+          cloudItem.unitPrice <= 0.0 &&
+          !cloudItem.isBought &&
+          (localMatch.unitPrice > 0.0 || localMatch.isBought);
+
+      if ((isDirtyLocally || localHasUnpushedFill) && localMatch != null) {
         final bool localChangedVsCloud =
             localMatch.isBought != cloudItem.isBought ||
             (localMatch.unitPrice - cloudItem.unitPrice).abs() > 0.001 ||
@@ -2444,11 +2631,20 @@ class ItemProvider with ChangeNotifier {
       );
     }).toList();
 
-    if (isDirtyLocally && localCachedItems.isNotEmpty) {
+    // Preserva itens locais ativos ausentes na nuvem (arquitetura offline-first; exclusões usam tombstones)
+    if (activeLocal.isNotEmpty) {
       final cloudNames = mergedItems.map((e) => Utils.normalize(e.name)).toSet();
-      final missingFromCloud = localCachedItems
-          .where((loc) => !isTombstoned(loc) && !cloudNames.contains(Utils.normalize(loc.name)))
-          .toList();
+      final cloudBarcodes = mergedItems
+          .map((e) => Item.parseBarcode(e.barcode))
+          .whereType<String>()
+          .toSet();
+      final missingFromCloud = activeLocal.where((loc) {
+        final norm = Utils.normalize(loc.name);
+        if (cloudNames.contains(norm)) return false;
+        final bc = Item.parseBarcode(loc.barcode);
+        if (bc != null && cloudBarcodes.contains(bc)) return false;
+        return true;
+      }).toList();
       if (missingFromCloud.isNotEmpty) {
         mergedItems = [...mergedItems, ...missingFromCloud];
         needsCloudPush = true;
@@ -2463,18 +2659,13 @@ class ItemProvider with ChangeNotifier {
 
     if (target == _service.currentMonthTitle) {
       _items = mergedItems;
-      _itemsCache[target] = mergedItems;
+      _itemsCache[target] = List<Item>.from(mergedItems);
       _lastItemsSync[target] = DateTime.now();
     } else {
-      _itemsCache[target] = mergedItems;
+      _itemsCache[target] = List<Item>.from(mergedItems);
     }
 
-    await _enqueueDbWrite(() async {
-      try {
-        await _dbHelper.saveItems(target, mergedItems);
-        await _dbHelper.saveLocalBackupSnapshot();
-      } catch (_) {}
-    });
+    await _persistItemsLocal(target, mergedItems, contextLabel: 'itens reconciliados');
 
     final prefs = await SharedPreferences.getInstance();
     _updatePriceHistoryWithItemList(mergedItems, target, prefs);
@@ -2482,6 +2673,44 @@ class ItemProvider with ChangeNotifier {
 
     return (mergedItems: mergedItems, pushedToCloud: needsCloudPush);
   }
+
+  @visibleForTesting
+  void clearDirtyMonthsForTesting() {
+    _dirtyMonths.clear();
+  }
+
+  @visibleForTesting
+  bool isMonthDirtyForTesting(String month) => _dirtyMonths.contains(month.trim());
+
+  @visibleForTesting
+  void setInFlightSyncOpForTesting(SyncOperation op) {
+    _syncQueue.add(op);
+    _inFlightSyncOpId = op.id;
+  }
+
+  @visibleForTesting
+  void enqueueSyncOperationForTesting(String type, String month, Map<String, dynamic> payload) {
+    final prevEmail = _activeUserEmail;
+    _activeUserEmail ??= 'tester@example.com';
+    _enqueueOperation(type, month, payload);
+    _activeUserEmail = prevEmail;
+  }
+
+  @visibleForTesting
+  void completeInFlightSyncOpForTesting(String opId, String month, int mutationVersionAtStart) {
+    final bool hasConcurrentEdit =
+        (_localMutationVersion[month] ?? 0) != mutationVersionAtStart ||
+        _syncQueue.any((queued) =>
+            queued.id != opId && queued.type == 'sync_items' && queued.month == month);
+    if (!hasConcurrentEdit) {
+      _clearMonthDirty(month);
+    }
+    _syncQueue.removeWhere((queued) => queued.id == opId);
+    _inFlightSyncOpId = null;
+  }
+
+  @visibleForTesting
+  int getLocalMutationVersionForTesting(String month) => _localMutationVersion[month] ?? 0;
 
   @visibleForTesting
   Future<List<Item>> reconcileCloudItemsForTesting(
@@ -2946,14 +3175,7 @@ class ItemProvider with ChangeNotifier {
       _safeNotify();
     }
 
-    await _enqueueDbWrite(() async {
-      try {
-        await _dbHelper.saveItems(targetMonth, resultingItems);
-        await _dbHelper.saveLocalBackupSnapshot();
-      } catch (e) {
-        debugPrint('Erro ao exportar itens para "$targetMonth" no SQLite: $e');
-      }
-    });
+    await _persistItemsLocal(targetMonth, resultingItems, contextLabel: 'itens exportados para "$targetMonth"');
 
     _enqueueOperation('sync_items', targetMonth, {});
     return ReceiptMergeResult(
@@ -2990,6 +3212,7 @@ class ItemProvider with ChangeNotifier {
       }
     } catch (_) {}
     
+    bool hasTemplateItemsToSync = false;
     if (!_months.contains(title)) {
       _months.add(title);
       _itemsCache[title] = []; // Initialize empty memory cache
@@ -3004,20 +3227,22 @@ class ItemProvider with ChangeNotifier {
       };
       _cachedSummary[title] = initialData;
       
-      try {
-        await _dbHelper.insertMonth(
-          title,
-          budget: initialBudget ?? 0.0,
-          total: 0.0,
-          balance: initialBudget ?? 0.0,
-          totalItems: 0.0,
-          boughtItems: 0.0,
-          purpose: activePurpose,
-          workspace: activeWs,
-        );
-      } catch (e) {
-        debugPrint('Erro ao criar mês no SQLite: $e');
-      }
+      await _enqueueDbWrite(() async {
+        try {
+          await _dbHelper.insertMonth(
+            title,
+            budget: initialBudget ?? 0.0,
+            total: 0.0,
+            balance: initialBudget ?? 0.0,
+            totalItems: 0.0,
+            boughtItems: 0.0,
+            purpose: activePurpose,
+            workspace: activeWs,
+          );
+        } catch (e) {
+          debugPrint('Erro ao criar mês no SQLite: $e');
+        }
+      });
 
       if (useTemplate) {
         List<Item> sourceItems = [];
@@ -3064,19 +3289,23 @@ class ItemProvider with ChangeNotifier {
               ).copyWith(index: nextIndex++));
             }
             _rememberBarcodesFromList(templateItems);
-            _itemsCache[title] = templateItems;
+            _bumpLocalMutation(title);
+            _itemsCache[title] = List<Item>.from(templateItems);
             _cachedSummary[title] = {
               ...initialData,
               'totalItems': templateItems.length.toDouble(),
             };
-            await _dbHelper.saveItems(title, templateItems);
+            await _persistItemsLocal(title, templateItems, contextLabel: 'itens de modelo da nova lista "$title"');
+            hasTemplateItemsToSync = true;
           } catch (e) {
             debugPrint('Erro ao decodificar template da lista "$resolvedSourceMonth" localmente no SQLite: $e');
           }
         }
       }
 
-      _dbHelper.saveLocalBackupSnapshot();
+      if (!hasTemplateItemsToSync) {
+        _scheduleLocalBackupSnapshot();
+      }
       _safeNotify();
     }
     
@@ -3088,25 +3317,43 @@ class ItemProvider with ChangeNotifier {
       'resetPrices': resetPrices,
       'resetQuantities': resetQuantities,
     });
+    if (hasTemplateItemsToSync) {
+      _enqueueOperation('sync_items', title, {});
+    }
     
     await _switchMonth(title);
   }
 
   Future<void> renameMonth(String oldTitle, String newTitle) async {
     await initialization;
+    // Se o novo nome estava marcado como excluído anteriormente, remove para que o app não apague a lista ao reiniciar
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final deleted = prefs.getStringList('explicitly_deleted_months') ?? <String>[];
+      if (deleted.any((e) => e.trim().toLowerCase() == newTitle.trim().toLowerCase())) {
+        deleted.removeWhere((e) => e.trim().toLowerCase() == newTitle.trim().toLowerCase());
+        await prefs.setStringList('explicitly_deleted_months', deleted);
+      }
+    } catch (_) {}
+
     final idx = _months.indexOf(oldTitle);
     if (idx != -1) {
       _months[idx] = newTitle;
       
-      try {
-        await _dbHelper.renameMonth(oldTitle, newTitle);
-        if (_itemsCache.containsKey(oldTitle)) {
-          _itemsCache[newTitle] = _itemsCache.remove(oldTitle)!;
+      await _enqueueDbWrite(() async {
+        try {
+          await _dbHelper.renameMonth(oldTitle, newTitle);
+        } catch (e) {
+          debugPrint('Erro ao renomear mês no SQLite: $e');
         }
-        _dbHelper.saveLocalBackupSnapshot();
-      } catch (e) {
-        debugPrint('Erro ao renomear mês no SQLite: $e');
+      });
+      if (_itemsCache.containsKey(oldTitle)) {
+        _itemsCache[newTitle] = _itemsCache.remove(oldTitle)!;
       }
+      if (_dirtyMonths.remove(oldTitle.trim())) {
+        _markMonthDirty(newTitle);
+      }
+      _scheduleLocalBackupSnapshot();
       
       if (_cachedSummary.containsKey(oldTitle)) {
         _cachedSummary[newTitle] = _cachedSummary.remove(oldTitle)!;
@@ -3303,14 +3550,7 @@ class ItemProvider with ChangeNotifier {
     _addOrUpdatePriceHistoryCache(newItem, month, prefs);
     
     await _clearDeletedItems(month, [newItem]);
-    await _enqueueDbWrite(() async {
-      try {
-        await _dbHelper.saveItems(month, _items);
-        await _dbHelper.saveLocalBackupSnapshot();
-      } catch (e) {
-        debugPrint('Erro ao salvar item adicionado no SQLite: $e');
-      }
-    });
+    await _persistItemsLocal(month, _items, contextLabel: 'item adicionado');
 
     // Compartilha obrigatoriamente e de forma automática na base da comunidade
     if (newItem.unitPrice > 0) {
@@ -3395,14 +3635,7 @@ class ItemProvider with ChangeNotifier {
       _addOrUpdatePriceHistoryCache(updatedItem, month, prefs);
       
       await _clearDeletedItems(month, [updatedItem]);
-      await _enqueueDbWrite(() async {
-        try {
-          await _dbHelper.saveItems(month, _items);
-          await _dbHelper.saveLocalBackupSnapshot();
-        } catch (e) {
-          debugPrint('Erro ao atualizar item no SQLite: $e');
-        }
-      });
+      await _persistItemsLocal(month, _items, contextLabel: 'item atualizado');
 
       // Compartilha obrigatoriamente e de forma automática na base da comunidade
       if (updatedItem.unitPrice > 0) {
@@ -3591,14 +3824,7 @@ class ItemProvider with ChangeNotifier {
     _safeNotify();
 
     await _clearDeletedItems(month, touchedItems);
-    await _enqueueDbWrite(() async {
-      try {
-        await _dbHelper.saveItems(month, _items);
-        await _dbHelper.saveLocalBackupSnapshot();
-      } catch (e) {
-        debugPrint('Erro ao salvar mesclagem de nota fiscal no SQLite: $e');
-      }
-    });
+    await _persistItemsLocal(month, _items, contextLabel: 'mesclagem de nota fiscal');
 
     getSyncIdForMonth(month).then((sid) {
       if (sid != null && sid.isNotEmpty) {
@@ -3706,14 +3932,7 @@ class ItemProvider with ChangeNotifier {
     _safeNotify();
 
     await _markItemsDeleted(month, removedList);
-    await _enqueueDbWrite(() async {
-      try {
-        await _dbHelper.saveItems(month, _items);
-        await _dbHelper.saveLocalBackupSnapshot();
-      } catch (e) {
-        debugPrint('Erro ao remover item(ns) no SQLite: $e');
-      }
-    });
+    await _persistItemsLocal(month, _items, contextLabel: 'remoção de item(ns)');
 
     getSyncIdForMonth(month).then((sid) {
       if (sid != null && sid.isNotEmpty) {
@@ -3790,14 +4009,7 @@ class ItemProvider with ChangeNotifier {
     _addOrUpdatePriceHistoryCache(item, month, prefs);
 
     await _clearDeletedItems(month, [item]);
-    await _enqueueDbWrite(() async {
-      try {
-        await _dbHelper.saveItems(month, _items);
-        await _dbHelper.saveLocalBackupSnapshot();
-      } catch (e) {
-        debugPrint('Erro ao restaurar item no SQLite: $e');
-      }
-    });
+    await _persistItemsLocal(month, _items, contextLabel: 'item restaurado');
 
     // Notifica peer sync em tempo real
     getSyncIdForMonth(month).then((sid) {
@@ -3849,14 +4061,7 @@ class ItemProvider with ChangeNotifier {
     _updatePriceHistoryWithItemList(itemsToRestore, month, prefs);
 
     await _clearDeletedItems(month, itemsToRestore);
-    await _enqueueDbWrite(() async {
-      try {
-        await _dbHelper.saveItems(month, _items);
-        await _dbHelper.saveLocalBackupSnapshot();
-      } catch (e) {
-        debugPrint('Erro ao restaurar múltiplos itens no SQLite: $e');
-      }
-    });
+    await _persistItemsLocal(month, _items, contextLabel: 'múltiplos itens restaurados');
 
     // Notifica peer sync em tempo real
     getSyncIdForMonth(month).then((sid) {
@@ -3911,14 +4116,7 @@ class ItemProvider with ChangeNotifier {
     _itemsCache[month] = List.from(_items);
     _safeNotify();
 
-    await _enqueueDbWrite(() async {
-      try {
-        await _dbHelper.saveItems(month, _items);
-        await _dbHelper.saveLocalBackupSnapshot();
-      } catch (e) {
-        debugPrint('Erro ao atualizar status em lote no SQLite: $e');
-      }
-    });
+    await _persistItemsLocal(month, _items, contextLabel: 'status em lote');
 
     getSyncIdForMonth(month).then((sid) {
       if (sid != null && sid.isNotEmpty) {
@@ -3979,14 +4177,7 @@ class ItemProvider with ChangeNotifier {
     _itemsCache[month] = List.from(_items);
     _safeNotify();
 
-    await _enqueueDbWrite(() async {
-      try {
-        await _dbHelper.saveItems(month, _items);
-        await _dbHelper.saveLocalBackupSnapshot();
-      } catch (e) {
-        debugPrint('Erro ao atualizar supermercado em lote no SQLite: $e');
-      }
-    });
+    await _persistItemsLocal(month, _items, contextLabel: 'supermercado em lote');
 
     _enqueueOperation('sync_items', month, {});
   }
@@ -4041,14 +4232,7 @@ class ItemProvider with ChangeNotifier {
     _bumpLocalMutation(destinationMonth);
     _itemsCache[destinationMonth] = List.from(destItems);
     await _clearDeletedItems(destinationMonth, movedItems);
-    await _enqueueDbWrite(() async {
-      try {
-        await _dbHelper.saveItems(destinationMonth, destItems);
-        await _dbHelper.saveLocalBackupSnapshot();
-      } catch (e) {
-        debugPrint('Erro ao salvar itens movidos no SQLite: $e');
-      }
-    });
+    await _persistItemsLocal(destinationMonth, destItems, contextLabel: 'itens movidos');
     _enqueueOperation('sync_items', destinationMonth, {});
 
     // 3. Remove os itens do mês atual
@@ -4073,14 +4257,7 @@ class ItemProvider with ChangeNotifier {
       _addOrUpdatePriceHistoryCache(item, month, prefs);
     }
     
-    await _enqueueDbWrite(() async {
-      try {
-        await _dbHelper.saveItems(month, _items);
-        await _dbHelper.saveLocalBackupSnapshot();
-      } catch (e) {
-        debugPrint('Erro ao salvar status comprado no SQLite: $e');
-      }
-    });
+    await _persistItemsLocal(month, _items, contextLabel: 'status comprado');
     
     // Notifica outros dispositivos sincronizados via peer-sync em tempo real
     getSyncIdForMonth(month).then((sid) {
@@ -4233,9 +4410,11 @@ class ItemProvider with ChangeNotifier {
   }
 
   void _scheduleSavePriceHistory() {
+    _hasPendingPriceHistorySave = true;
     _savePriceHistoryTimer?.cancel();
     _savePriceHistoryTimer = Timer(const Duration(seconds: 2), () async {
       try {
+        _hasPendingPriceHistorySave = false;
         final prefs = await SharedPreferences.getInstance();
         await prefs.setString('cache_price_history_v2_$_userPrefsPrefix', jsonEncode(_priceHistoryCache));
       } catch (e) {
@@ -4529,10 +4708,13 @@ class ItemProvider with ChangeNotifier {
       for (var entry in summaries.entries) {
         final m = entry.key;
         final s = entry.value;
-        if (!_syncQueue.any((op) => op.month == m)) {
+        final localSummary = _cachedSummary[m];
+        final bool hasPending = _syncQueue.any((op) => op.month == m) || _dirtyMonths.contains(m);
+        final bool cloudEmptyVsLocal = (localSummary?['totalItems'] ?? 0.0) > 0 && (s['totalItems'] ?? 0.0) <= 0;
+        if (!hasPending && !cloudEmptyVsLocal) {
           _updateCacheForMonth(m, s);
         } else {
-          debugPrint('Sync de resumo evitado para o mês $m no lote: existem operações pendentes na fila.');
+          debugPrint('Sync de resumo evitado para o mês $m no lote: pendência local ou nuvem vazia.');
         }
       }
       _lastSyncError = null;
@@ -4837,8 +5019,17 @@ class ItemProvider with ChangeNotifier {
 
   Future<void> setWorkspace(String workspace) async {
     _currentWorkspace = workspace;
-    final filtered = await _dbHelper.getMonthsByWorkspace(workspace);
-    _months = List.from(filtered);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('active_workspace_$_userPrefsPrefix', workspace);
+    } catch (_) {}
+    try {
+      final filtered = await _dbHelper.getMonthsByWorkspace(workspace);
+      _months = List.from(filtered);
+    } catch (e) {
+      debugPrint('Erro ao carregar meses do workspace "$workspace": $e');
+      _months = [];
+    }
     if (_months.isNotEmpty) {
       final target = findVigentMonth(_months) ?? _months.last;
       await _switchMonth(target);
@@ -4959,6 +5150,7 @@ class ItemProvider with ChangeNotifier {
   @override
   void dispose() {
     _savePriceHistoryTimer?.cancel();
+    _backupSnapshotTimer?.cancel();
     super.dispose();
   }
 }

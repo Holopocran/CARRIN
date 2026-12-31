@@ -56,7 +56,7 @@ class ShoppingListScreen extends StatefulWidget {
   State<ShoppingListScreen> createState() => _ShoppingListScreenState();
 }
 
-class _ShoppingListScreenState extends State<ShoppingListScreen> with SingleTickerProviderStateMixin {
+class _ShoppingListScreenState extends State<ShoppingListScreen> with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   final currencyFormat = NumberFormat.currency(locale: 'pt_BR', symbol: 'R\$');
   bool _readyToRefresh = false;
   bool _manualLoading = false;
@@ -114,6 +114,7 @@ class _ShoppingListScreenState extends State<ShoppingListScreen> with SingleTick
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _startPassiveNfcListener();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -125,7 +126,28 @@ class _ShoppingListScreenState extends State<ShoppingListScreen> with SingleTick
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      if (mounted) {
+        final provider = Provider.of<ItemProvider>(context, listen: false);
+        _saveCurrentExpandedItemPrice(provider);
+        provider.flushPendingPersistence();
+      }
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    if (_expandedIndex != null) {
+      try {
+        final provider = Provider.of<ItemProvider>(context, listen: false);
+        _saveCurrentExpandedItemPrice(provider);
+      } catch (_) {}
+    }
     _stopPassiveNfcListener();
     _marketInactivityTimer?.cancel();
     if (_marketMode) {

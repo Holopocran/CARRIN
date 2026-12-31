@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:lista_compras/models/item.dart';
+import 'package:lista_compras/models/sync_operation.dart';
 import 'package:lista_compras/providers/item_provider.dart';
 import 'package:lista_compras/services/receipt_item_matcher.dart';
 import 'package:lista_compras/services/receipt_parser.dart';
@@ -403,6 +404,88 @@ CARNE PATINHO MOIDO 1,250 KG X 39,90 49,88
       expect(provider.items[0].unitPrice, 0.0);
       expect(provider.items[0].isBought, isFalse);
       expect(provider.items[1].barcode, '7894900011517');
+    });
+
+    test('concurrent edit during in-flight sync_items keeps new sync op queued and month dirty', () async {
+      final provider = ItemProvider();
+      await provider.initialization;
+
+      const month = 'Dezembro 2026';
+      provider.setMonthsForTesting([month]);
+      provider.setItemsForTesting([
+        Item(index: 7, name: 'Arroz', quantity: 1, unitPrice: 25.0, category: 'Mercearia', isBought: true),
+      ], month: month);
+
+      final inFlightOp = SyncOperation(id: 'op_1', type: 'sync_items', month: month, payload: {});
+      provider.setInFlightSyncOpForTesting(inFlightOp);
+      final versionAtStart = provider.getLocalMutationVersionForTesting(month);
+
+      // Usuário adiciona novo item enquanto op_1 ainda está em trânsito para o Google Sheets
+      await provider.addItem(
+        Item(name: 'Feijão', quantity: 2, unitPrice: 8.5, category: 'Mercearia', isBought: true),
+      );
+      provider.enqueueSyncOperationForTesting('sync_items', month, {});
+
+      // op_1 não pode ter sido removido durante o voo e deve haver uma segunda operação pendente
+      expect(provider.syncQueue.any((op) => op.id == 'op_1'), isTrue);
+      expect(provider.syncQueue.where((op) => op.type == 'sync_items' && op.month == month).length, 2);
+
+      // Ao concluir op_1, apenas op_1 é removido — a operação do item novo e o estado dirty permanecem!
+      provider.completeInFlightSyncOpForTesting('op_1', month, versionAtStart);
+      expect(provider.syncQueue.where((op) => op.type == 'sync_items' && op.month == month).length, 1);
+      expect(provider.isMonthDirtyForTesting(month), isTrue);
+    });
+
+    test('reconcileCloudItems never wipes filled local list even when dirty flag is false and cloud is empty or partial', () async {
+      final provider = ItemProvider();
+      await provider.initialization;
+
+      const month = 'Dezembro 2026';
+      provider.setMonthsForTesting([month]);
+      final localItems = [
+        Item(index: 7, name: 'Arroz', quantity: 2, unitPrice: 28.0, category: 'Mercearia', isBought: true),
+        Item(index: 8, name: 'Café', quantity: 1, unitPrice: 19.9, category: 'Mercearia', isBought: true),
+        Item(index: 9, name: 'Leite', quantity: 6, unitPrice: 5.5, category: 'Laticínios e Refrigerados', isBought: false),
+      ];
+      provider.setItemsForTesting(localItems, month: month);
+      // Simula exclusão de um outro item (criando tombstone) e dirty flag já limpa
+      await provider.addItem(Item(name: 'Item Temporario', quantity: 1, unitPrice: 2.0, category: 'Outros'));
+      await provider.removeItemObject(provider.items.last);
+      provider.clearDirtyMonthsForTesting();
+
+      // 1) Nuvem retorna lista vazia apesar de haver 3 itens locais ativos + 1 tombstone
+      final fromEmptyCloud = await provider.reconcileCloudItemsForTesting(month, const [], provider.items);
+      expect(fromEmptyCloud.map((e) => e.name).toList(), ['Arroz', 'Café', 'Leite']);
+
+      // 2) Nuvem retorna lista parcial e zerada (só Arroz com preço 0 e não comprado) com dirty flag false
+      provider.clearDirtyMonthsForTesting();
+      final partialStaleCloud = [
+        Item(index: 7, name: 'Arroz', quantity: 1, unitPrice: 0.0, category: 'Mercearia', isBought: false),
+      ];
+      final fromPartialCloud = await provider.reconcileCloudItemsForTesting(month, partialStaleCloud, provider.items);
+      expect(fromPartialCloud.length, 3);
+      expect(fromPartialCloud.first.unitPrice, closeTo(28.0, 0.001));
+      expect(fromPartialCloud.first.isBought, isTrue);
+      expect(fromPartialCloud.map((e) => e.name).toSet(), containsAll(['Arroz', 'Café', 'Leite']));
+    });
+
+    test('renameMonth clears target from explicitly_deleted_months and setWorkspace persists selection', () async {
+      SharedPreferences.setMockInitialValues({
+        'explicitly_deleted_months': ['Lista Reutilizada'],
+      });
+      final provider = ItemProvider();
+      await provider.initialization;
+
+      provider.setMonthsForTesting(['Lista Nova']);
+      await provider.renameMonth('Lista Nova', 'Lista Reutilizada');
+
+      final prefs = await SharedPreferences.getInstance();
+      final deleted = prefs.getStringList('explicitly_deleted_months') ?? [];
+      expect(deleted, isNot(contains('Lista Reutilizada')));
+
+      await provider.setWorkspace('family');
+      await provider.flushPendingPersistence();
+      expect(prefs.getString('active_workspace_guest'), 'family');
     });
   });
 }
